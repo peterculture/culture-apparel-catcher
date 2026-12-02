@@ -123,7 +123,11 @@ async function selectOrders(env, rest) {
 let familyOffUntil = 0;
 const ITEM_FIELDS = "Id, OrderId, Size__c, Color__c, Quantity, Product2.Name, Misprint_Quantity__c, Damaged_Quantity__c, LastModifiedDate";
 async function selectItems(env, ids) {
-  const rest = ` FROM OrderItem WHERE OrderId IN (${ids}) ORDER BY CreatedDate ASC`;
+  // ", Id ASC" (12-02): an order's lines are usually created in the same second, and Salesforce returns
+  // ties in no fixed order. Without Id, the save-time read of ONE order could list its garments in a
+  // different order from the board's read, so a count sent for garment 1 was checked against garment 2
+  // ('"3XL" isn't a size on this order'), or saved under the wrong garment when both had that size.
+  const rest = ` FROM OrderItem WHERE OrderId IN (${ids}) ORDER BY CreatedDate ASC, Id ASC`;
   const withFamily = Date.now() >= familyOffUntil;
   if (!withFamily) return runQuery(env, `SELECT ${ITEM_FIELDS}${rest}`);
   try {
