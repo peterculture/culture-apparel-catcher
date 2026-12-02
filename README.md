@@ -473,3 +473,17 @@ order, so the field stays short however many misprints an order gets.
   `Damaged_Quantity__c`, which the Production Error / reprint screen reads). If even the tally can't fit,
   Misprint Details is left as it is and the tablet shows an amber "MISPRINT SAVED ... notes full".
 - **The field's real size is read from Salesforce** (`detailsMax`, describe of Order, cached 10 minutes).
+
+## Fix (12-02): '"3XL" isn't a size on this order' on orders with more than one garment
+
+An order's lines are usually created in the same second, and the order lines were read sorted by
+`CreatedDate` only. Salesforce returns ties in no fixed order, so the server's fresh read of one order at
+save time could list the garments in a different order from the board the catcher was looking at. The size
+counts carry the garment's position, so a 3XL counted on garment 2 was checked against garment 1
+("isn't a size on this order"), or, when both garments had that size, saved under the **wrong garment**
+without any error (misprints and Sizes Changed use the same position). On 12-02 every multi-garment order
+on the board (8 of them) had tied lines.
+
+Order lines are now read `ORDER BY CreatedDate ASC, Id ASC` (`selectItems()` in `_orders.js`), so every read
+lists the garments in the same order. The test's pretend Salesforce now returns tied lines in a different
+order on one-order reads unless the query sorts by Id.
