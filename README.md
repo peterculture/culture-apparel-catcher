@@ -487,3 +487,11 @@ on the board (8 of them) had tied lines.
 Order lines are now read `ORDER BY CreatedDate ASC, Id ASC` (`selectItems()` in `_orders.js`), so every read
 lists the garments in the same order. The test's pretend Salesforce now returns tied lines in a different
 order on one-order reads unless the query sorts by Id.
+
+## Fix (12-02): PIN screen jumped to the top after every digit
+
+Each PIN key press rebuilt the whole sign-in screen (`innerHTML`). The screen is its own scroll area
+(`.pin-wrap`), and a rebuilt one starts at the top, so on a short screen (tablet in landscape, or zoomed
+in with +) the keypad scrolled out of view after every tap. The PIN screen is now built once and a key
+press only changes the dots and the error line in place (`updatePin()` in `app.js`); a wrong PIN still
+shakes the dots.

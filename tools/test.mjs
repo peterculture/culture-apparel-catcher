@@ -1446,6 +1446,14 @@ await test("Misprint notes full (20805-2, 11-19): now a size tally, so it can't 
   ok(/r\.data\.notesFull \? "unsure" : "ok"/.test(js), "tablet: amber 'saved, notes full' message");
 });
 
+await test("PIN screen: typing a digit doesn't jump back to the top (12-02)", async () => {
+  const js = readFileSync(join(root, "app.js"), "utf8");
+  ok(/if \(!state\.user\) \{ if \(!updatePin\(\)\) \$app\.innerHTML = pinHtml\(\); return; \}/.test(js), "signed out: the PIN screen is updated in place, only built when it isn't there");
+  const fn = js.slice(js.indexOf("function updatePin()"), js.indexOf("function pinHtml()"));
+  ok(/dots\.children\[i\]\.className/.test(fn) && /err\.textContent/.test(fn), "a key press changes only the dots and the error line");
+  ok(!/innerHTML/.test(fn), "no rebuild (that reset the scroll to the top on every digit)");
+});
+
 await test("Delivery Method not readable yet: orders still load, badge hidden (runs last: turns the field off for 10 min)", async () => {
   reset(); const env = ENV(); const c = await signIn(env, "4821");
   behave.noDeliveryField = true;

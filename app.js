@@ -468,7 +468,7 @@
   }
 
   function renderMain() {
-    if (!state.user) { $app.innerHTML = pinHtml(); return; }
+    if (!state.user) { if (!updatePin()) $app.innerHTML = pinHtml(); return; }
     // While someone is typing in the search box, a background refresh waits until they leave the
     // box, so the keyboard doesn't close mid-word. (Tapping anything else leaves the box first.)
     var a = document.activeElement;
@@ -646,6 +646,21 @@
   }
 
   function wireImages() { fillMockups($app); }
+
+  /* PIN screen already showing: change only the dots, the error line and the note, in place (12-02).
+   * Rebuilding it reset .pin-wrap (its own scroll area) to the top on every digit, so on a short
+   * screen (landscape, zoomed in) the keypad jumped out of view after each tap. Returns false
+   * when there's no PIN screen to update, and the caller builds it. */
+  function updatePin() {
+    var wrap = $app.querySelector(".pin-wrap"), dots = document.getElementById("dots"), err = document.getElementById("pin-err");
+    if (!wrap || !dots || !err) return false;
+    var note = wrap.querySelector(".pin-note");
+    if ((note ? note.textContent : "") !== (state.signoutMsg || "")) return false;   // a different screen: build it
+    for (var i = 0; i < dots.children.length; i++) dots.children[i].className = i < state.pin.length ? "on" : "";
+    dots.classList.remove("shake");
+    err.textContent = state.pinErr || "";
+    return true;
+  }
 
   function pinHtml() {
     var dots = "";
@@ -1753,7 +1768,7 @@
         } else {
           state.pin = ""; state.pinErr = (r.data && r.data.message) || "That PIN didn't work.";
           renderMain();
-          var d = document.getElementById("dots"); if (d) d.classList.add("shake");
+          var d = document.getElementById("dots"); if (d) { void d.offsetWidth; d.classList.add("shake"); }   // reflow: replay the shake on the same element
         }
       });
     }
