@@ -112,7 +112,16 @@ globalThis.fetch = async (url, init = {}) => {
     if (/FROM OrderItem/.test(q) && behave.noFamily && /Product2\.Family/.test(q)) return res(400, [{ errorCode: "INVALID_FIELD", message: "No such column 'Family' on entity 'Product2'." }]);
     if (/FROM OrderItem/.test(q)) {
       db.items.forEach((i, n) => { if (!i.Id) i.Id = "802" + String(n + 1).padStart(15, "0"); if (!i.LastModifiedDate) i.LastModifiedDate = "2026-10-14T16:00:00.000+0000"; });
-      return res(200, { done: true, records: db.items.filter((i) => q.includes(i.OrderId)) });
+      let recs = db.items.filter((i) => q.includes(i.OrderId));
+      // Real Salesforce (12-02): lines created in one go share a CreatedDate, and with ORDER BY CreatedDate
+      // alone the ties come back in no fixed order -- a one-order read can differ from the list read.
+      // behave.tieOrder mimics that: ties reversed on one-order reads unless the query also sorts by Id.
+      if (behave.tieOrder) {
+        const byId = /ORDER BY CreatedDate ASC, Id ASC/.test(q), oneOrder = !/OrderId IN \([^)]*,/.test(q);
+        recs = recs.map((r, n) => [r, n]).sort((a, b) => (a[0].CreatedDate || "").localeCompare(b[0].CreatedDate || "") ||
+          (byId ? a[0].Id.localeCompare(b[0].Id) : (oneOrder ? b[1] - a[1] : a[1] - b[1]))).map((x) => x[0]);
+      }
+      return res(200, { done: true, records: recs });
     }
     if (/FROM Order_Packaging__c WHERE CreatedDate = LAST_N_DAYS:(\d+)/.test(q)) {
       const days = Number(q.match(/LAST_N_DAYS:(\d+)/)[1]);
@@ -734,6 +743,36 @@ await test("Mixed box: two garments from the order in one box", async () => {
   ok(/Navy Gildan 5000 Tee: M 5/.test(saved.Quantity_Size_Counted__c) && /Ivory Comfort Colors 3023CL: XL 4/.test(saved.Quantity_Size_Counted__c), "both garments written: " + saved.Quantity_Size_Counted__c);
   const l1 = (await (await orders.onRequestGet({ request: req("GET", "/api/orders", null, cookie), env })).json()).orders[0];
   ok(l1.lines[ivory].sizes[0].boxed === 4, "Ivory XL boxed-so-far = 4");
+});
+
+await test("Garments created in the same second keep their order on every read (3XL 'isn't a size', 12-02)", async () => {
+  reset(); const env = ENV(); const cookie = await signIn(env);
+  behave.tieOrder = true;
+  const O = "801000000000001AAA", T = "2026-11-30T14:17:43.000+0000";
+  // Like 14739 in Production: two garments, every line created in the same second; only Camo has 3XL.
+  db.items = [
+    { OrderId: O, Size__c: "M", Color__c: "Black", Quantity: 20, Product2: { Name: "AS Colour 1001" }, CreatedDate: T },
+    { OrderId: O, Size__c: "L", Color__c: "Black", Quantity: 20, Product2: { Name: "AS Colour 1001" }, CreatedDate: T },
+    { OrderId: O, Size__c: "M", Color__c: "Camo", Quantity: 10, Product2: { Name: "Cotton Collective HEAVY CREW 15oz" }, CreatedDate: T },
+    { OrderId: O, Size__c: "3XL", Color__c: "Camo", Quantity: 4, Product2: { Name: "Cotton Collective HEAVY CREW 15oz" }, CreatedDate: T },
+    { OrderId: "801000000000002AAA", Size__c: "XL", Color__c: "Black", Quantity: 8, Product2: { Name: "Richardson 112 Hat" }, CreatedDate: T },
+  ];
+  const list = (await (await orders.onRequestGet({ request: req("GET", "/api/orders", null, cookie), env })).json()).orders;
+  const o = list.find((x) => x.id === O);
+  const camo = o.lines.findIndex((x) => x.color === "Camo"), black = o.lines.findIndex((x) => x.color === "Black");
+  const post = (counts, id) => boxes.onRequestPost({ request: req("POST", "/api/boxes", { orderId: O, type: "Standard Culture Box", name: "Crewnecks 1", counts, requestId: id }, cookie), env });
+  let r = await post([{ line: camo, size: "3XL", qty: 4 }], "req-tie00001");
+  ok(r.status === 201, "3XL on the Camo crew saves (was: \"3XL\" isn't a size on this order) -> " + r.status);
+  let saved = JSON.parse(posts("/sobjects/Order_Packaging__c").pop().body);
+  ok(/Camo Cotton Collective HEAVY CREW 15oz: 3XL 4/.test(saved.Quantity_Size_Counted__c), "written under the Camo crew: " + saved.Quantity_Size_Counted__c);
+  // A size both garments have: before the fix this saved silently under the OTHER garment.
+  r = await post([{ line: black, size: "M", qty: 6 }], "req-tie00002");
+  saved = JSON.parse(posts("/sobjects/Order_Packaging__c").pop().body);
+  ok(r.status === 201 && /Black AS Colour 1001: M 6/.test(saved.Quantity_Size_Counted__c), "M counted on Black stays on Black: " + saved.Quantity_Size_Counted__c);
+  // The order panel (one-order read) and the board (list read) agree on which garment is which.
+  const again = (await (await orders.onRequestGet({ request: req("GET", "/api/orders", null, cookie), env })).json()).orders.find((x) => x.id === O);
+  ok(again.lines[camo].color === "Camo" && again.lines[black].color === "Black", "same garment order on the next read");
+  ok(calls.filter((c) => /FROM\+OrderItem|FROM%20OrderItem|FROM OrderItem/.test(decodeURIComponent(c.url).replace(/\+/g, " "))).every((c) => /ORDER BY CreatedDate ASC, Id ASC/.test(decodeURIComponent(c.url).replace(/\+/g, " "))), "every order-line read sorts by CreatedDate, then Id");
 });
 
 await test("Duplicate Box: exact copies, own records, original untouched", async () => {
