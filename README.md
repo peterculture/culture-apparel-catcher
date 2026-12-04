@@ -39,6 +39,31 @@ Pages project, its own Salesforce connection and its own PIN list.
     copies it, Edit Box can change it, and Report Misprint offers it as a size.
   - The server accepts a size that isn't on the order ONLY when it's marked extra, and only as a short
     size name on one of the order's own garments.
+- **Box labels + packing slips (12-04, splits the 11-24 slip in two):** once every garment is boxed the order shows
+  **two** buttons, each a separate print because each goes to its own printer:
+  - **PRINT BOX LABELS · N BOXES** -- one **4×6 label per box** for the OUTSIDE (label printer, black only): the Noble Made
+    logo, **PO number** (the order's GOA number, e.g. 18392 -- the shop's PO; Salesforce's PoNumber field is empty),
+    customer, order name (row left off when unreadable), and **BOX i OF n** in big type. Nothing about what's inside.
+  - **PRINT PACKING SLIP** -- **one full letter page per ORDER** for the INSIDE (12-04 12:46: "one full page slip per order
+    that would keep a box breakdown for all the boxes on one page, rather than putting one page per box, to make it less
+    printing"): logo + PACKING SLIP, PO number, customer, order name, number of boxes; a row per box (BOX n, Garment Type ·
+    Packaging Type, its sizes by garment with extras `*`, its pieces); the whole order by size; a total band; the mockup.
+    **Always one page** (12-04 12:49: "needs to all fit on one page no matter what"): the page height is fixed; before
+    printing, `fitSheet()` lays the slip out off-screen at its printed width (`#print-slips.measuring`) and shrinks the
+    box breakdown (CSS zoom on `.sh-fit`, down to 25%) until it fits -- the header, PO number and customer stay full
+    size; the mockup takes whatever room is left and is left off under ~1.3in. Rows go in 2 columns over 8 boxes, 3 over
+    24. Rendered: 2 boxes 100% + mockup, 8 boxes 72%, 20 boxes 52%, 40 boxes 36% -- all one page. The slip's class is
+    `ps-sheet` (the app's own pop-ups already use `.sheet`), and its styles are no longer print-only so it can be measured.
+  - The page size is set per print by app.js (`pageSizeStyle`: 4in×6in, or letter with .45in margins) and removed
+    after printing; app.css has no fixed `@page`. Still a button only, never automatic, nothing saved.
+  - **Look (12-04, the "style match - themes" doc):** the full-page slip opens with the Forge's header -- coal band,
+    heritage-red rule, crimson logo block holding the canvas Noble Made logo (wordmark only, no NM monogram -- Anthony 12-04), PACKING SLIP + tagline in
+    canvas / suede -- then coal ink on white, heritage Barlow Condensed labels, Playfair Display for the PO number, customer,
+    box and size numbers, suede rules, crimson total band. The 4x6 label is the same layout in black only (thermal
+    printer): the Noble Made logo knocked out of a black band, tagline, Playfair numbers.
+  - Logos in print are pre-coloured PNGs (`brand/nm-horizontal-white|canvas.png`, made from the Forge's file): CSS masks draw a hairline round the box when Chrome prints. The print CSS also forces
+    `color-scheme: light`, or Chrome paints the page margins dark (the app's scheme) round the full-page slip.
+  The 11-24 notes below describe the original single 4×6 slip.
 - **Packing slips (11-24):** once every garment on an order is boxed (boxes add up to the order's total; extras
   don't count toward it), a **PRINT PACKING SLIPS · N BOXES** button shows on the order -- on the In Production
   board and in Past Orders. It prints one **4×6 label per box** (`@page 4in 6in`, one slip per page) through the

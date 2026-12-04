@@ -1010,13 +1010,24 @@
     if (!o || !o.boxes || !o.boxes.length || !(o.total > 0)) return false;
     return boxedSplit(o).ordered >= o.total;
   }
+  /* 12-04 (Anthony: "full page packing slips on the inside of the box and the 4x6 packing slips on the outside of a
+     box"; 15:56 12-03: the outside label needs "the PO Number, customer name, order name, box number of ___, the Noble
+     Made logo"): TWO prints, each its own button, because each goes to its own printer --
+       - BOX LABELS: one 4x6 per box for the outside (label printer).
+       - PACKING SLIP: ONE full letter page per ORDER for the inside (regular printer): every box broken down on it
+         (12-04 12:46: "rather than putting one page per box, to make it less printing").
+     Both still only once every garment is boxed, both still a button only (never automatic, nothing saved). */
   function slipsBtn(o) {
     if (!slipsReady(o)) return "";
-    var n = o.boxes.length;
-    return '<button class="big big-slip" data-act="print-slips"' + (state.printing ? " disabled" : "") + ">" + ICON.print +
-      (state.printing ? "GETTING SLIPS READY…" : "PRINT PACKING SLIPS · " + n + (n === 1 ? " BOX" : " BOXES")) + "</button>";
+    var n = o.boxes.length, word = n === 1 ? " BOX" : " BOXES";
+    var busy = state.printing;
+    return '<div class="slip-btns">' +
+      '<button class="big big-slip" data-act="print-labels"' + (busy ? " disabled" : "") + ">" + ICON.print +
+        (busy === "label" ? "GETTING LABELS READY…" : "PRINT BOX LABELS · " + n + word + '<small class="slip-sub">4×6 · outside of the box</small>') + "</button>" +
+      '<button class="big big-slip" data-act="print-slips"' + (busy ? " disabled" : "") + ">" + ICON.print +
+        (busy === "sheet" ? "GETTING THE SLIP READY…" : "PRINT PACKING SLIP" + '<small class="slip-sub">Full page · every box on one slip · inside</small>') + "</button>" +
+      "</div>";
   }
-  /** One box's contents, garment by garment, sizes in the order's own order: [{ garment, sizes:[{size, qty, extra}], total }]. */
   function slipGroups(o, b) {
     var byLine = {};
     (b.counts || []).forEach(function (c) {
@@ -1034,56 +1045,164 @@
       return { garment: l ? (l.product + (l.color ? " · " + l.color : "")) : "", sizes: sizes, total: sizes.reduce(function (a, c) { return a + c.qty; }, 0) };
     });
   }
-  function slipHtml(o, b, i, n, mockUrl) {
-    var groups = slipGroups(o, b);
-    var body = groups.length ? groups.map(function (g) {
-      return '<div class="sl-g">' + (g.garment ? '<div class="sl-gn">' + esc(g.garment) + "</div>" : "") +
-        '<div class="sl-sz">' + g.sizes.map(function (s) {
-          return '<div class="sl-c' + (s.extra ? " sl-x" : "") + '"><div class="sl-s">' + esc(s.size) + (s.extra ? "*" : "") + '</div><div class="sl-q">' + s.qty + "</div></div>";
-        }).join("") + "</div></div>";
-    }).join("") : '<div class="sl-raw">' + esc(b.sizes || (b.qty + " garments")) + "</div>";
-    var anyExtra = groups.some(function (g) { return g.sizes.some(function (s) { return s.extra; }); });
-    // 11-24 (Anthony: "make it match this style match document"): Noble Made look -- maroon lockup + tagline over a
-    // heritage rule, Playfair for the number / name / counts, Barlow Condensed labels, a crimson total band.
-    return '<section class="slip">' +
-      '<div class="sl-brand"><img class="sl-logo" alt="Noble Made" src="brand/nm-horizontal-dark-maroon.png"><span class="sl-tag">CUSTOM APPAREL · FRANKLIN, TN</span></div>' +
-      '<div class="sl-head"><div class="sl-num">' + esc(o.num) + '</div><div class="sl-box">BOX ' + (i + 1) + " OF " + n + "</div></div>" +
-      '<div class="sl-name">' + esc(o.orderName || o.customer || "") + "</div>" +
-      (o.orderName && o.customer ? '<div class="sl-cust">' + esc(o.customer) + "</div>" : "") +
-      '<div class="sl-meta"><span class="sl-k">IN THIS BOX</span>' + esc(b.name || "") + (b.type ? " · " + esc(b.type) : "") + "</div>" +
-      '<div class="sl-body">' + body + "</div>" +
-      '<div class="sl-tot"><span>' + (anyExtra ? "* extra, not on the order" : "") + '</span><b><em>' + (Number(b.qty) || 0) + "</em> PCS IN THIS BOX</b></div>" +
-      '<div class="sl-mock">' + (mockUrl ? '<img alt="" src="' + esc(mockUrl) + '">' : '<span>NO MOCKUP</span>') + "</div>" +
+  /** The outside-of-box 4x6 label: logo, PO number, customer, order name, BOX i OF n. Nothing about what's inside. */
+  function labelHtml(o, b, i, n) {
+    /* 12-04 (Anthony: "Design them to match this documents direction" -- the "style match - themes" doc): the Forge's
+       header in black for the thermal printer -- a logo band (the Noble Made logo knocked out of black; 12-04 wordmark only), the tagline,
+       Barlow Condensed labels, Playfair Display for the PO number, customer and box numbers. */
+    return '<section class="slip lbl">' +
+      '<div class="lb-brand"><img class="lb-word" alt="Noble Made" src="brand/nm-horizontal-white.png"></div>' +
+      '<div class="lb-tag">CUSTOM APPAREL · FRANKLIN, TN</div>' +
+      '<div class="lb-f"><div class="lb-k">PO NUMBER</div><div class="lb-po">' + esc(o.num) + "</div></div>" +
+      '<div class="lb-f"><div class="lb-k">CUSTOMER</div><div class="lb-cust">' + esc(o.customer || "\u2014") + "</div></div>" +
+      (o.orderName ? '<div class="lb-f"><div class="lb-k">ORDER</div><div class="lb-name">' + esc(o.orderName) + "</div></div>" : "") +
+      '<div class="lb-box"><span class="lb-bk">BOX</span><span class="lb-bn"><b>' + (i + 1) + "</b><i>of</i><b>" + n + "</b></span></div>" +
       "</section>";
+  }
+  /** The whole order's contents, garment by garment, sizes summed over every box: [{ garment, sizes:[{size, qty, extra}], total }]. */
+  function orderGroups(o) {
+    var by = {}, keys = [];
+    o.boxes.forEach(function (b) {
+      slipGroups(o, b).forEach(function (g) {
+        var k = g.garment || "Garments";
+        if (!by[k]) { by[k] = { garment: g.garment, sizes: [], total: 0 }; keys.push(k); }
+        g.sizes.forEach(function (s) {
+          var hit = by[k].sizes.filter(function (x) { return x.size === s.size && x.extra === s.extra; })[0];
+          if (hit) hit.qty += s.qty; else by[k].sizes.push({ size: s.size, qty: s.qty, extra: s.extra });
+        });
+        by[k].total += g.total;
+      });
+    });
+    return keys.map(function (k) {
+      var g = by[k], l = o.lines.filter(function (x) { return (x.product + (x.color ? " · " + x.color : "")) === g.garment; })[0];
+      var order = l ? l.sizes.map(function (s) { return s.size; }) : [];
+      g.sizes.sort(function (a, c) {
+        if (a.extra !== c.extra) return a.extra ? 1 : -1;
+        var ia = order.indexOf(a.size), ic = order.indexOf(c.size);
+        return (ia < 0 ? 999 : ia) - (ic < 0 ? 999 : ic);
+      });
+      return g;
+    });
+  }
+  function sizeChips(sizes, cls) {
+    return '<div class="' + cls + '">' + sizes.map(function (s) {
+      return '<span class="sh-c' + (s.extra ? " sh-x" : "") + '"><span class="sh-s">' + esc(s.size) + (s.extra ? "*" : "") + '</span><span class="sh-q">' + s.qty + "</span></span>";
+    }).join("") + "</div>";
+  }
+  /** The inside-the-box full page -- ONE per order (12-04 Anthony: "one full page slip per order that would keep a box
+      breakdown for all the boxes on one page, rather than putting one page per box, to make it less printing"):
+      who it's for, every box with what's in it by garment and size, the whole order's totals, the mockup.
+      12-04 look ("style match - themes" doc): the Forge's header -- coal band, heritage-red rule, crimson logo block with
+      the larger Noble Made logo (pre-coloured PNG: CSS masks print hairlines) -- then coal ink on white, heritage
+      Barlow Condensed labels, Playfair Display for names and numbers, suede rules, crimson total band.
+      ALWAYS ONE PAGE (12-04 12:49 Anthony: "needs to all fit on one page no matter what"): the page is a fixed letter
+      height; fitSheet() shrinks the box breakdown (.sh-fit) until it fits, and the mockup takes what's left -- or is left
+      off when there's no real room. More than 8 boxes: rows in two columns; more than 24: three. */
+  function sheetHtml(o, mockUrl) {
+    var boxes = o.boxes, n = boxes.length;
+    var orderPcs = boxes.reduce(function (a, x) { return a + (Number(x.qty) || 0); }, 0);
+    var anyExtra = false;
+    var rows = boxes.map(function (b, i) {
+      var groups = slipGroups(o, b);
+      if (groups.some(function (g) { return g.sizes.some(function (s) { return s.extra; }); })) anyExtra = true;
+      var multi = groups.length > 1;
+      var body = groups.length ? groups.map(function (g) {
+        return '<div class="sh-bg">' + (multi ? '<div class="sh-gn">' + esc(g.garment || "Garments") + "</div>" : "") + sizeChips(g.sizes, "sh-sz") + "</div>";
+      }).join("") : '<div class="sh-raw">' + esc(b.sizes || (b.qty + " garments")) + "</div>";
+      var what = groups.length === 1 && groups[0].garment ? esc(groups[0].garment) : "";
+      return '<div class="sh-row">' +
+        '<div class="sh-rb"><span class="sh-k">BOX</span><b>' + (i + 1) + "</b></div>" +
+        '<div class="sh-rm"><div class="sh-rt">' + esc(b.name || "") + (b.type ? ' <span>· ' + esc(b.type) + "</span>" : "") + "</div>" +
+          (what ? '<div class="sh-gn">' + what + "</div>" : "") + body + "</div>" +
+        '<div class="sh-rq"><b>' + (Number(b.qty) || 0) + "</b><span>PCS</span></div>" +
+        "</div>";
+    }).join("");
+    var totals = orderGroups(o);
+    var totRows = totals.length ? '<div class="sh-sum"><div class="sh-k">WHOLE ORDER BY SIZE</div>' + totals.map(function (g) {
+      return '<div class="sh-sumg">' + (g.garment ? '<div class="sh-gn">' + esc(g.garment) + ' <b>' + g.total + " pcs</b></div>" : "") + sizeChips(g.sizes, "sh-sz") + "</div>";
+    }).join("") + "</div>" : "";
+    return '<section class="slip ps-sheet">' +
+      '<div class="sh-top"><div class="sh-blk"><img class="sh-word" alt="Noble Made" src="brand/nm-horizontal-canvas.png"></div>' +
+        '<div class="sh-title"><div class="sh-t">PACKING SLIP</div><div class="sh-tag">CUSTOM APPAREL · FRANKLIN, TN</div></div></div>' +
+      '<div class="sh-info">' +
+        '<div class="sh-f"><div class="sh-k">PO NUMBER</div><div class="sh-po">' + esc(o.num) + "</div></div>" +
+        '<div class="sh-f sh-grow"><div class="sh-k">CUSTOMER</div><div class="sh-v">' + esc(o.customer || "\u2014") + "</div>" +
+          (o.orderName ? '<div class="sh-k sh-k2">ORDER</div><div class="sh-v2">' + esc(o.orderName) + "</div>" : "") + "</div>" +
+        '<div class="sh-box"><div class="sh-k">BOXES</div><div class="sh-bn"><b>' + n + "</b></div></div>" +
+      "</div>" +
+      '<div class="sh-fit">' +
+      '<div class="sh-meta"><span class="sh-k">BOX BREAKDOWN</span>' + n + (n === 1 ? " box" : " boxes") + " · " + orderPcs + " pcs</div>" +
+      '<div class="sh-rows' + (n > 24 ? " sh-3col" : n > 8 ? " sh-2col" : "") + '">' + rows + "</div>" +
+      totRows +
+      '<div class="sh-tot"><span>' + (anyExtra ? "* extra, not on the order" : "") + '</span><b><em>' + orderPcs + "</em> PCS IN " + n + (n === 1 ? " BOX" : " BOXES") + "</b></div>" +
+      "</div>" +
+      '<div class="sh-mock">' + (mockUrl ? '<img alt="" src="' + esc(mockUrl) + '">' : '<span>NO MOCKUP</span>') + "</div>" +
+      "</section>";
+  }
+  /** Make the packing slip fit ONE page (12-04): lay it out off-screen at the printed width, shrink the box breakdown
+      (CSS zoom on .sh-fit, down to 25%) until everything but the mockup fits, then let the mockup have what's left --
+      or leave it off under ~1.3in. Returns { zoom, mockup } (the tests read it). */
+  function fitSheet(host) {
+    var sh = host.querySelector(".ps-sheet");
+    if (!sh) return null;
+    var fit = sh.querySelector(".sh-fit"), mock = sh.querySelector(".sh-mock");
+    host.classList.add("measuring");
+    try {
+      var used = function () {
+        var top = sh.getBoundingClientRect().top, bottom = top;
+        Array.prototype.forEach.call(sh.children, function (c) { if (c !== mock) bottom = Math.max(bottom, c.getBoundingClientRect().bottom); });
+        return bottom - top;
+      };
+      if (mock) mock.style.display = "none";
+      var avail = sh.clientHeight, gap = parseFloat(getComputedStyle(sh).rowGap) || 0, z = 1;
+      if (fit) fit.style.zoom = "1";
+      while (fit && used() > avail && z > 0.25) { z = Math.round((z - 0.04) * 100) / 100; fit.style.zoom = String(z); }
+      var room = avail - used() - gap, show = !!mock && room >= 125;   // ~1.3in at 96 px/in
+      if (mock) mock.style.display = show ? "" : "none";
+      return { zoom: z, mockup: show };
+    } finally { host.classList.remove("measuring"); }
   }
   function slipHost() {
     var el = document.getElementById("print-slips");
     if (!el) { el = document.createElement("div"); el.id = "print-slips"; el.setAttribute("aria-hidden", "true"); document.body.appendChild(el); }
     return el;
   }
-  /** Build every slip (with the mockup), wait for the picture, then open the print dialog. */
-  function printSlips(o) {
+  /* The page size goes in a <style> added only while printing: 4x6 for labels, letter for slips. (One fixed
+     @page rule can't serve both, and named @page support varies on tablets.) */
+  function pageSizeStyle(kind) {
+    var el = document.getElementById("print-page-size");
+    if (!el) { el = document.createElement("style"); el.id = "print-page-size"; document.head.appendChild(el); }
+    el.textContent = kind === "label" ? "@media print{@page{size:4in 6in;margin:0}}" : "@media print{@page{size:letter;margin:.45in}}";
+    return el;
+  }
+  /** Build every label or slip, wait for the pictures, then open the print dialog. kind: "label" | "sheet". */
+  function printSlips(o, kind) {
+    kind = kind === "label" ? "label" : "sheet";
     if (!o || state.printing) return;
-    if (!slipsReady(o)) { showToast({ kind: "err", title: "NOT EVERY GARMENT IS BOXED YET", body: "Packing slips print once every garment on the order is in a box." }); return; }
-    state.printing = true; renderMain();
+    if (!slipsReady(o)) { showToast({ kind: "err", title: "NOT EVERY GARMENT IS BOXED YET", body: (kind === "label" ? "Box labels print" : "The packing slip prints") + " once every garment on the order is in a box." }); return; }
+    state.printing = kind; renderMain();
     var boxes = o.boxes.slice();
-    var mockP = getMock(o.id + ":0").catch(function () { return null; });
+    var mockP = kind === "label" ? Promise.resolve(null) : getMock(o.id + ":0").catch(function () { return null; });
     var done = function () { state.printing = false; renderMain(); };
     mockP.then(function (url) {
       var host = slipHost();
-      host.innerHTML = boxes.map(function (b, i) { return slipHtml(o, b, i, boxes.length, url); }).join("");
+      host.innerHTML = kind === "label" ? boxes.map(function (b, i) { return labelHtml(o, b, i, boxes.length); }).join("") : sheetHtml(o, url);
+      var sizeEl = pageSizeStyle(kind);
+      var fitted = kind === "sheet" ? fitSheet(host) : null;
       // Wait for the pictures the first slip uses (the mockup and the Noble Made logo), at most 4 s.
       var imgs = Array.prototype.slice.call(host.querySelectorAll(".slip:first-child img")).filter(function (im) { return !im.complete; });
-      var ready = Promise.all(imgs.map(function (im) { return new Promise(function (r) { im.onload = im.onerror = r; setTimeout(r, 4000); }); }));
+      var ready = Promise.all(imgs.map(function (im) { return new Promise(function (r) { im.onload = im.onerror = r; setTimeout(r, 4000); }); })
+        .concat(document.fonts && document.fonts.ready ? [document.fonts.ready.catch(function () {})] : []));
       return ready.then(function () {
-        if (!url) showToast({ kind: "unsure", title: "NO MOCKUP FOR " + o.num, body: "The slips print without a picture." });
+        if (kind === "sheet") fitted = fitSheet(host);   // again once the fonts are in: they change the heights
+        if (kind === "sheet" && !url) showToast({ kind: "unsure", title: "NO MOCKUP FOR " + o.num, body: "The slip prints without a picture." });
         done();
         document.body.classList.add("printing-slips");   // older browsers without :has() still hide the app
-        var clear = function () { window.removeEventListener("afterprint", clear); host.innerHTML = ""; document.body.classList.remove("printing-slips"); };
+        var clear = function () { window.removeEventListener("afterprint", clear); host.innerHTML = ""; sizeEl.textContent = ""; document.body.classList.remove("printing-slips"); };
         window.addEventListener("afterprint", clear);
         window.print();
       });
-    }).catch(function () { done(); showToast({ kind: "err", title: "COULDN'T BUILD THE SLIPS", body: "Try again in a moment." }); });
+    }).catch(function () { done(); showToast({ kind: "err", title: kind === "label" ? "COULDN'T BUILD THE LABELS" : "COULDN'T BUILD THE SLIP", body: "Try again in a moment." }); });
   }
 
   function finishBtn(o) {
@@ -2013,7 +2132,8 @@
       var n = dupCount(d.n); if (!n) return;
       send("dup", { orderId: o.id, boxId: d.boxId, count: n, requestId: d.requestId });
     },
-    "print-slips": function () { printSlips(current()); },
+    "print-slips": function () { printSlips(current(), "sheet"); },
+    "print-labels": function () { printSlips(current(), "label"); },
     "open-fin": function () {
       var o = current(); if (!o || !o.boxes.length) return;
       state.fin = { requestId: newRequestId() };
