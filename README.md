@@ -493,3 +493,6 @@ Each PIN key press rebuilt the whole sign-in screen (`innerHTML`). The screen is
 in with +) the keypad scrolled out of view after every tap. The PIN screen is now built once and a key
 press only changes the dots and the error line in place (`updatePin()` in `app.js`); a wrong PIN still
 shakes the dots.
+
+## Demo data on previews (2026-12-04)
+Open a **preview** copy with `?demo=1` (e.g. `https://packing-slips.culture-apparel-catcher.pages.dev/?demo=1`) to see sample orders without Salesforce: any 4-digit PIN signs in, a red DEMO DATA strip shows across the top, saves are refused, and nothing reaches the server. `demo.js` does nothing on the live address or without the flag; `?demo=0` turns it off for the tab. Test: `node tools/demo-mode.mjs`.
