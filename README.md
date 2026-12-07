@@ -468,3 +468,14 @@ Each PIN key press rebuilt the whole sign-in screen (`innerHTML`). The screen is
 in with +) the keypad scrolled out of view after every tap. The PIN screen is now built once and a key
 press only changes the dots and the error line in place (`updatePin()` in `app.js`); a wrong PIN still
 shakes the dots.
+
+## Order name on every card and pop-up (12-07)
+
+The order name (`Customer_Order_Name__c`, already read for packing slips) now shows wherever an order is:
+- **Cards** (In Production and Past Orders): under the order number, up to two lines, then the customer.
+- **Order panels** (board and past order): under the number, with the customer below it.
+- **Every order pop-up** (Log / Edit Box, Duplicate Box, Delete Box(es), Report Misprint, Sizes Changed,
+  Finish Catching, Fulfillment) and the **mockup viewer**: "Order name · Customer" under the title.
+
+Orders with no order name look as before (customer only). Search also matches the order name.
+If Salesforce can't read the field, the app carries on without it (`OPTIONAL_ORDER_FIELDS`).

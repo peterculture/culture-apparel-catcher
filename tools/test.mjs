@@ -1422,6 +1422,23 @@ await test("PIN screen: typing a digit doesn't jump back to the top (12-02)", as
   ok(!/innerHTML/.test(fn), "no rebuild (that reset the scroll to the top on every digit)");
 });
 
+await test("Order name on every card, order panel and order pop-up (12-07)", async () => {
+  const js = readFileSync(join(root, "app.js"), "utf8");
+  ok((js.match(/orderNameHtml\(o, "card-name"\)/g) || []).length === 2, "board and Past Orders cards show the order name");
+  ok((js.match(/orderNameHtml\(o, "d-name"\)/g) || []).length === 2, "order panel and past order panel show it");
+  const heads = js.split("\n").filter((l) => /sheet-title"><h2/.test(l) && !/help-title/.test(l));
+  ok(heads.length === 8, "8 order pop-ups (sizes changed, delete boxes, fulfillment, finish, log/edit box, delete box, duplicate, misprint): " + heads.length);
+  ok(heads.every((l) => /sheetOrder\(o\)/.test(l)), "every order pop-up title shows the order name");
+  ok(/MOCKUP<\/b><span>" \+ esc\(\[o\.orderName, o\.customer\]/.test(js), "mockup viewer shows it");
+  ok(/\(o\.orderName \|\| ""\)\)\.toLowerCase\(\)/.test(js), "search finds orders by name");
+  const fnSrc = js.slice(js.indexOf("function orderNameHtml"), js.indexOf("function pastListHtml"));
+  const fns = new Function("esc", fnSrc + "; return { orderNameHtml, sheetOrder };")((x) => String(x).replace(/&/g, "&amp;").replace(/</g, "&lt;"));
+  ok(fns.orderNameHtml({ orderName: "" }, "card-name") === "", "no order name -> nothing extra");
+  ok(fns.orderNameHtml({ orderName: "Team <Tees>" }, "card-name") === '<span class="card-name">Team &lt;Tees></span>', "name is escaped");
+  ok(fns.sheetOrder({ orderName: "Team Tees", customer: "RGRDLSS" }) === '<div class="sheet-order">Team Tees · RGRDLSS</div>', "pop-up line: name · customer");
+  ok(fns.sheetOrder({ orderName: "", customer: "RGRDLSS" }) === '<div class="sheet-order">RGRDLSS</div>', "no name -> customer only");
+});
+
 await test("Delivery Method not readable yet: orders still load, badge hidden (runs last: turns the field off for 10 min)", async () => {
   reset(); const env = ENV(); const c = await signIn(env, "4821");
   behave.noDeliveryField = true;
