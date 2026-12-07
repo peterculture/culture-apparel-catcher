@@ -478,4 +478,4 @@ The order name (`Customer_Order_Name__c`, already read for packing slips) now sh
   Finish Catching, Fulfillment) and the **mockup viewer**: "Order name · Customer" under the title.
 
 Orders with no order name look as before (customer only). Search also matches the order name.
-If Salesforce can't read the field, the app carries on without it (`OPTIONAL_ORDER_FIELDS`).
+If Salesforce can't read the field, the app carries on without it (`OPTIONAL_FIELDS` in `_orders.js`).
