@@ -78,6 +78,7 @@ button:focus-visible, input:focus-visible { outline: 3px solid var(--warn-soft);
 .card-body { min-width: 0; flex: 1; display: flex; flex-direction: column; gap: .45rem; }
 .card-num { font: 700 1.6rem/1 'Oswald'; letter-spacing: .02em; }
 .card-cust { font: 500 1rem/1.2 'Archivo'; color: var(--text-secondary); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.card-name { font: 600 1.05rem/1.25 'Archivo'; color: var(--text-primary); display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; overflow: hidden; overflow-wrap: anywhere; }   /* order name (12-07) */
 .card-meta { font: 500 .875rem/1 'Archivo'; color: var(--text-tertiary); }
 .card-meta b { color: var(--text-primary); font-weight: 700; }
 /* boxed-so-far bar on each order card */
@@ -99,6 +100,8 @@ button:focus-visible, input:focus-visible { outline: 3px solid var(--warn-soft);
 .mock-none { font: 600 .7rem/1.4 'Oswald'; letter-spacing: .12em; color: var(--text-muted); text-align: center; padding: 1rem; }
 .d-id { flex: 1; min-width: 16rem; display: flex; flex-direction: column; justify-content: center; gap: .6rem; }
 .d-num { margin: 0; font: 700 3.1rem/1 'Oswald'; letter-spacing: .01em; }
+.d-name { display: block; margin-top: .35rem; font: 600 1.4rem/1.2 'Archivo'; color: var(--text-primary); overflow-wrap: anywhere; }   /* order name (12-07) */
+.d-name + .d-cust { font-size: 1.1rem; color: var(--text-secondary); }
 .d-cust { font: 500 1.4rem/1.2 'Archivo'; }
 .d-meta { font: 500 .95rem/1.4 'Archivo'; color: var(--text-tertiary); }
 .panel { background: var(--surface-card); border: 1px solid var(--border-card); border-radius: 1rem; padding: 1rem 1.1rem; display: flex; flex-direction: column; gap: .9rem; }
@@ -134,6 +137,7 @@ button:focus-visible, input:focus-visible { outline: 3px solid var(--warn-soft);
 .sheet-title { flex: 1; min-width: 0; }
 .sheet-title h2 { margin: 0; font: 700 1.6rem/1 'Oswald'; letter-spacing: .06em; }
 .sheet-title h2.warn { color: var(--warn-soft); }
+.sheet-order { margin-top: .35rem; font: 600 1rem/1.3 'Archivo'; color: var(--text-secondary); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }   /* order name · customer in every order pop-up (12-07) */
 .sheet-title p { margin: .4rem 0 0; font: 500 .95rem/1.3 'Archivo'; color: var(--text-tertiary); }
 .x { width: 3.5rem; height: 3.5rem; border-radius: .9rem; border: 1px solid var(--border-strong); background: var(--surface-card); display: flex; align-items: center; justify-content: center; flex-shrink: 0; }
 .chips { display: grid; grid-template-columns: repeat(auto-fill, minmax(9.5rem, 1fr)); gap: .6rem; margin-top: .6rem; }

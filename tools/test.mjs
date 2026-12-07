@@ -1454,6 +1454,35 @@ await test("PIN screen: typing a digit doesn't jump back to the top (12-02)", as
   ok(!/innerHTML/.test(fn), "no rebuild (that reset the scroll to the top on every digit)");
 });
 
+await test("Order name read from Salesforce, as plain text, and optional (12-07)", async () => {
+  reset(); const env = ENV(); const cookie = await signIn(env);
+  db.orders[0].Customer_Order_Name__c = "Good Life Training - <b>Team Tees</b> 21379";
+  const r = await orders.onRequestGet({ request: req("GET", "/api/orders", null, cookie), env });
+  const o1 = (await r.json()).orders.find((o) => o.id === "801000000000001AAA");
+  ok(o1 && o1.orderName === "Good Life Training - Team Tees 21379", "order name sent as plain text: " + (o1 && o1.orderName));
+  const q = calls.map((c) => decodeURIComponent(c.url).replace(/\+/g, " ")).find((u) => /FROM Order /.test(u)) || "";
+  ok(/Customer_Order_Name__c/.test(q), "the order query asks for Customer_Order_Name__c");
+  const apex = readFileSync(join(root, "tools/catcher-app-access.apex"), "utf8");
+  ok(/'Order\.Customer_Order_Name__c' => false/.test(apex), "access script grants read on the order name");
+});
+
+await test("Order name on every card, order panel and order pop-up (12-07)", async () => {
+  const js = readFileSync(join(root, "app.js"), "utf8");
+  ok((js.match(/orderNameHtml\(o, "card-name"\)/g) || []).length === 2, "board and Past Orders cards show the order name");
+  ok((js.match(/orderNameHtml\(o, "d-name"\)/g) || []).length === 2, "order panel and past order panel show it");
+  const heads = js.split("\n").filter((l) => /sheet-title"><h2/.test(l) && !/help-title|SWITCH SALESFORCE/.test(l));   // help and the org switcher aren't about an order
+  ok(heads.length === 8, "8 order pop-ups (sizes changed, delete boxes, fulfillment, finish, log/edit box, delete box, duplicate, misprint): " + heads.length);
+  ok(heads.every((l) => /sheetOrder\(o\)/.test(l)), "every order pop-up title shows the order name");
+  ok(/MOCKUP<\/b><span>" \+ esc\(\[o\.orderName, o\.customer\]/.test(js), "mockup viewer shows it");
+  ok(/\(o\.orderName \|\| ""\)\)\.toLowerCase\(\)/.test(js), "search finds orders by name");
+  const fnSrc = js.slice(js.indexOf("function orderNameHtml"), js.indexOf("function pastListHtml"));
+  const fns = new Function("esc", fnSrc + "; return { orderNameHtml, sheetOrder };")((x) => String(x).replace(/&/g, "&amp;").replace(/</g, "&lt;"));
+  ok(fns.orderNameHtml({ orderName: "" }, "card-name") === "", "no order name -> nothing extra");
+  ok(fns.orderNameHtml({ orderName: "Team <Tees>" }, "card-name") === '<span class="card-name">Team &lt;Tees></span>', "name is escaped");
+  ok(fns.sheetOrder({ orderName: "Team Tees", customer: "RGRDLSS" }) === '<div class="sheet-order">Team Tees · RGRDLSS</div>', "pop-up line: name · customer");
+  ok(fns.sheetOrder({ orderName: "", customer: "RGRDLSS" }) === '<div class="sheet-order">RGRDLSS</div>', "no name -> customer only");
+});
+
 await test("Delivery Method not readable yet: orders still load, badge hidden (runs last: turns the field off for 10 min)", async () => {
   reset(); const env = ENV(); const c = await signIn(env, "4821");
   behave.noDeliveryField = true;

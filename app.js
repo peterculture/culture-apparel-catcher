@@ -493,11 +493,11 @@
   var renderPending = false, lastMainMode = "", lastMainSig = "";
   function searchKey(o) {
     var num = String(o.num || "");
-    return (num + " " + num.replace(/[^a-z0-9]/gi, "") + " " + (o.customer || "")).toLowerCase();
+    return (num + " " + num.replace(/[^a-z0-9]/gi, "") + " " + (o.customer || "") + " " + (o.orderName || "")).toLowerCase();
   }
   function searchBoxHtml() {
     return '<div class="search"><input id="order-search" type="search" enterkeyhint="done" autocomplete="off" autocorrect="off" autocapitalize="off" spellcheck="false" ' +
-      'placeholder="Search order # or customer" aria-label="Search orders by number or customer" value="' + esc(state.q) + '">' +
+      'placeholder="Search order #, name or customer" aria-label="Search orders by number, order name or customer" value="' + esc(state.q) + '">' +
       '<button class="search-x" data-act="search-clear" aria-label="Clear search"' + (state.q ? "" : " hidden") + ">" + ICON.x + "</button></div>" +
       '<div class="empty search-none" id="search-none" hidden></div>';
   }
@@ -701,13 +701,24 @@
       '<button role="tab" data-act="mode" data-m="past" aria-selected="' + (state.mode === "past") + '">PAST ORDERS</button></div>';
   }
 
+  /* Order name (Customer_Order_Name__c) under the order number on cards, order panels and every
+   * order pop-up (12-07). Orders without one show nothing extra; the customer line stays as it was. */
+  function orderNameHtml(o, cls) {
+    return o.orderName ? '<span class="' + cls + '">' + esc(o.orderName) + "</span>" : "";
+  }
+  /* Pop-up title line: "Order name · Customer", or just the customer when there's no name. */
+  function sheetOrder(o) {
+    var t = [o.orderName, o.customer].filter(Boolean).join(" · ");
+    return t ? '<div class="sheet-order">' + esc(t) + "</div>" : "";
+  }
+
   function pastListHtml() {
     var cards = state.past.map(function (o) {
       var open = o.boxes.filter(canChangeBox).length;
       var tag = open ? '<span class="tag edit">' + open + (open === 1 ? " BOX" : " BOXES") + " EDITABLE</span>" : '<span class="tag lock">READ-ONLY · PAST 7 DAYS</span>';
       return '<button class="card" data-act="pick" data-id="' + esc(o.id) + '" data-q="' + esc(searchKey(o)) + '" aria-pressed="' + (o.id === state.pastSelId) + '">' +
         '<span class="thumb">' + ICON.box + "</span>" +
-        '<span class="card-body"><span class="card-num">' + esc(o.num) + (o.lines.some(function (l) { return l.changed; }) ? '<span class="sz-tag small">SIZES CHANGED</span>' : "") + "</span>" +
+        '<span class="card-body"><span class="card-num">' + esc(o.num) + (o.lines.some(function (l) { return l.changed; }) ? '<span class="sz-tag small">SIZES CHANGED</span>' : "") + "</span>" + orderNameHtml(o, "card-name") +
         '<span class="card-cust">' + esc(o.customer) + "</span>" + deliveryBadge(o) +
         '<span class="card-meta">' + o.boxes.length + (o.boxes.length === 1 ? " box" : " boxes") + (o.lastBoxAt ? " · last box " + esc(fmtDate(o.lastBoxAt)) + " " + esc(fmtTime(o.lastBoxAt)) : "") + "</span>" + tag + "</span></button>";
     }).join("");
@@ -743,7 +754,7 @@
         : o.finished ? '<span class="tag done">✓ COUNTED · ' + o.finishedCount + (o.finishedCount === 1 ? " BOX" : " BOXES") + "</span>" : "";
       return '<button class="card' + (o.inProduction ? "" : " moved") + '" data-act="pick" data-id="' + esc(o.id) + '" data-q="' + esc(searchKey(o)) + '" aria-pressed="' + sel + '">' +
         '<span class="thumb">' + thumb + "</span>" +
-        '<span class="card-body"><span class="card-num">' + esc(o.num) + (o.lines.some(function (l) { return l.changed; }) ? '<span class="sz-tag small">SIZES CHANGED</span>' : "") + "</span>" +
+        '<span class="card-body"><span class="card-num">' + esc(o.num) + (o.lines.some(function (l) { return l.changed; }) ? '<span class="sz-tag small">SIZES CHANGED</span>' : "") + "</span>" + orderNameHtml(o, "card-name") +
         '<span class="card-cust">' + esc(o.customer) + "</span>" + deliveryBadge(o) +
         progressHtml(o) + tag + "</span></button>";
     }).join("");
@@ -807,7 +818,7 @@
       "<div><b>MOVED TO " + esc(String(o.status || "Post-Production").toUpperCase()) + "</b>The print crew moved this order on. Finish logging its boxes, then tap FINISH CATCHING. It stays on your board until you do.</div></div>";
     return '<main class="detail">' +
       '<button class="back narrow-only" data-act="back">' + ICON.back + "ALL ORDERS</button>" + banner +
-      '<div class="d-top">' + mock + '<div class="d-id"><h2 class="d-num">' + esc(o.num) + "</h2>" +
+      '<div class="d-top">' + mock + '<div class="d-id"><h2 class="d-num">' + esc(o.num) + "</h2>" + orderNameHtml(o, "d-name") +
       '<div class="d-cust">' + esc(o.customer) + "</div>" + deliveryBadge(o, "dm-big") +
       '<div class="d-meta">Print date ' + esc(fmtDate(o.printDate)) + (o.specs ? " · " + esc(o.specs) : "") + "</div></div></div>" +
       '<div class="panel">' + (lines || '<div class="hint">No garment sizes on this order in Salesforce.</div>') + "</div>" +
@@ -906,7 +917,7 @@
     }).join("");
     var sv = szSaveLabel(o);
     return '<div class="scrim"><div class="sheet wide sz-sheet" role="dialog" aria-label="Sizes changed">' +
-      '<div class="sheet-head"><div class="sheet-title"><h2 class="sz-title">SIZES CHANGED · ' + esc(o.num) + "</h2>" +
+      '<div class="sheet-head"><div class="sheet-title"><h2 class="sz-title">SIZES CHANGED · ' + esc(o.num) + "</h2>" + sheetOrder(o) +
       "<p>" + esc((l.color ? l.color + " · " : "") + l.product) + " · type how many of each size actually arrived</p></div>" +
       '<button class="x" data-act="close" aria-label="Close"' + (state.saving ? " disabled" : "") + ">" + ICON.x + "</button></div>" +
       '<div class="row2"><div class="grow sz-table"><div class="sz-row sz-headrow"><span>SIZE</span><span>ORDERED</span><span>RECEIVED</span><span>CHANGE</span></div>' + rows +
@@ -961,7 +972,7 @@
     if (!list.length) return "";
     var n = list.length, g = list.reduce(function (a, b) { return a + (Number(b.qty) || 0); }, 0);
     return '<div class="scrim"><div class="sheet" role="alertdialog" aria-label="Delete boxes">' +
-      '<div class="sheet-head"><div class="sheet-title"><h2 class="danger">DELETE ' + n + (n === 1 ? " BOX" : " BOXES") + " · " + esc(o.num) + "?</h2>" +
+      '<div class="sheet-head"><div class="sheet-title"><h2 class="danger">DELETE ' + n + (n === 1 ? " BOX" : " BOXES") + " · " + esc(o.num) + "?</h2>" + sheetOrder(o) +
       "<p>" + g + " garments in all</p></div>" +
       '<button class="x" data-act="close" aria-label="Close"' + (state.saving ? " disabled" : "") + ">" + ICON.x + "</button></div>" +
       '<div class="del-list">' + list.map(function (b) {
@@ -984,7 +995,7 @@
       '<div class="review-banner"><b>REVIEWING PAST ORDER ' + esc(o.num) + "</b>" +
       (open ? open + (open === 1 ? " box" : " boxes") + " can still be edited or deleted. Each box can be changed for 7 days after it was saved."
             : "Every box on this order is past its 7-day review period, so it's read-only.") + "</div>" +
-      '<div class="d-top"><div class="d-id"><h2 class="d-num">' + esc(o.num) + "</h2>" +
+      '<div class="d-top"><div class="d-id"><h2 class="d-num">' + esc(o.num) + "</h2>" + orderNameHtml(o, "d-name") +
       '<div class="d-cust">' + esc(o.customer) + "</div>" + deliveryBadge(o, "dm-big") +
       '<div class="d-meta">Print date ' + esc(fmtDate(o.printDate)) + " · " + esc(where) + (o.finished ? " · Packaging Count " + o.finishedCount : "") + "</div></div></div>" +
       '<div class="stats"><div class="stat"><div class="l">BOXES</div><div class="v">' + o.boxes.length + "</div></div>" +
@@ -1016,7 +1027,7 @@
   function finSheetHtml(o) {
     if (state.fin && state.fin.fulfillment) {
       return '<div class="scrim"><div class="sheet" role="dialog" aria-label="Fulfillment order">' +
-        '<div class="sheet-head"><div class="sheet-title"><h2>FULFILLMENT · ' + esc(o.num) + "</h2>" +
+        '<div class="sheet-head"><div class="sheet-title"><h2>FULFILLMENT · ' + esc(o.num) + "</h2>" + sheetOrder(o) +
         "<p>Skips boxing. Saves this order in Salesforce as a fulfillment order with no boxes (Packaging Count 0)" + (o.inProduction ? "." : ", then it leaves your board.") + "</p></div>" +
         '<button class="x" data-act="close" aria-label="Close">' + ICON.x + "</button></div>" +
         '<div class="fin-warn">Only for orders that go to fulfillment without being boxed here. If any garments get boxed, close this and use LOG BOXES instead.</div>' +
@@ -1026,7 +1037,7 @@
     var n = o.boxes.length, split = boxedSplit(o), boxed = split.ordered;
     var short = boxed !== o.total;
     return '<div class="scrim"><div class="sheet" role="dialog" aria-label="Finish catching">' +
-      '<div class="sheet-head"><div class="sheet-title"><h2>FINISH CATCHING · ' + esc(o.num) + "</h2>" +
+      '<div class="sheet-head"><div class="sheet-title"><h2>FINISH CATCHING · ' + esc(o.num) + "</h2>" + sheetOrder(o) +
       "<p>Saves " + n + " as this order's box count in Salesforce" + (o.inProduction ? "." : ", then it leaves your board.") + "</p></div>" +
       '<button class="x" data-act="close" aria-label="Close">' + ICON.x + "</button></div>" +
       '<div class="fin-sum"><div class="stat"><div class="l">BOXES</div><div class="v">' + n + '</div></div>' +
@@ -1240,7 +1251,7 @@
     var wordChips = ed ? '<div><div class="sec-label">GARMENT TYPE <span style="color:var(--text-ghost)">· BOX NUMBER ' + esc(ed.num || "—") + ' STAYS THE SAME</span></div><div class="chips">' +
       words.map(function (w) { return '<button class="chip" data-act="box-word" data-v="' + esc(w) + '" aria-pressed="' + (b.word === w) + '">' + esc(w) + "</button>"; }).join("") + "</div></div>" : "";
     return '<div class="scrim"><div class="sheet wide" role="dialog" aria-label="' + (ed ? "Edit a box" : "Log a box") + '">' +
-      '<div class="sheet-head"><div class="sheet-title"><h2>' + (ed ? "EDIT BOX “" + esc(ed.name0) + "” · " + esc(o.num) : "LOG BOX " + (o.boxes.length + 1) + " · " + esc(o.num)) + "</h2>" +
+      '<div class="sheet-head"><div class="sheet-title"><h2>' + (ed ? "EDIT BOX “" + esc(ed.name0) + "” · " + esc(o.num) : "LOG BOX " + (o.boxes.length + 1) + " · " + esc(o.num)) + "</h2>" + sheetOrder(o) +
       "<p>" + (ed ? "Saved " + esc(fmtWhen(ed.at)) + " · can be changed until " + esc(fmtWhen(ed.until)) + ". Saving changes this box; it doesn't make a new one."
                   : o.boxes.length + (o.boxes.length === 1 ? " box" : " boxes") + " saved · " + boxed + " of " + o.total + " garments boxed" + extraNote(split.extra)) + "</p></div>" +
       '<button class="x" data-act="close" aria-label="Close">' + ICON.x + "</button></div>" +
@@ -1271,7 +1282,7 @@
     var d = state.del, b = o.boxes.filter(function (x) { return x.id === d.boxId; })[0];
     if (!b) return "";
     return '<div class="scrim"><div class="sheet" role="alertdialog" aria-label="Delete box">' +
-      '<div class="sheet-head"><div class="sheet-title"><h2 class="danger">DELETE BOX “' + esc(b.name) + "” · " + esc(o.num) + "?</h2>" +
+      '<div class="sheet-head"><div class="sheet-title"><h2 class="danger">DELETE BOX “' + esc(b.name) + "” · " + esc(o.num) + "?</h2>" + sheetOrder(o) +
       "<p>Saved " + esc(fmtWhen(b.at)) + (b.by ? " by " + esc(b.by) : "") + "</p></div>" +
       '<button class="x" data-act="close" aria-label="Close"' + (state.saving ? " disabled" : "") + ">" + ICON.x + "</button></div>" +
       '<div class="dup-src"><div><span class="l">GARMENT TYPE</span>' + esc(b.name) + "</div>" +
@@ -1303,7 +1314,7 @@
       return '<button data-act="dup-key" data-k="' + k + '" class="' + (k === "<" || k === "C" ? "k2" : "") + '"' + (state.saving ? " disabled" : "") + ' aria-label="' + (k === "<" ? "Delete last digit" : k === "C" ? "Clear" : k) + '">' + label + "</button>";
     }).join("");
     return '<div class="scrim"><div class="sheet" role="dialog" aria-label="Duplicate box">' +
-      '<div class="sheet-head"><div class="sheet-title"><h2>DUPLICATE BOX · ' + esc(o.num) + "</h2>" +
+      '<div class="sheet-head"><div class="sheet-title"><h2>DUPLICATE BOX · ' + esc(o.num) + "</h2>" + sheetOrder(o) +
       "<p>Copies “" + esc(src.name) + "”. The original box is not changed.</p></div>" +
       '<button class="x" data-act="close" aria-label="Close"' + (state.saving ? " disabled" : "") + ">" + ICON.x + "</button></div>" +
       '<div class="dup-src"><div><span class="l">PACKAGING TYPE</span>' + esc(src.type) + "</div>" +
@@ -1332,7 +1343,7 @@
     var ready = !!m.size && !!m.reason && m.qty > 0;
     var label = state.saving ? "SAVING TO SALESFORCE…" : ready ? "SAVE MISPRINT · " + m.qty + " × " + m.size : !m.size ? "PICK A SIZE" : "PICK WHAT WENT WRONG";
     return '<div class="scrim mis"><div class="sheet" role="dialog" aria-label="Report a misprint">' +
-      '<div class="sheet-head"><div class="sheet-title"><h2 class="warn">REPORT MISPRINT · ' + esc(o.num) + "</h2>" +
+      '<div class="sheet-head"><div class="sheet-title"><h2 class="warn">REPORT MISPRINT · ' + esc(o.num) + "</h2>" + sheetOrder(o) +
       "<p>The print shop gets notified when this saves.</p></div>" +
       '<button class="x" data-act="close" aria-label="Close">' + ICON.x + "</button></div>" +
       lineChips +
@@ -1350,7 +1361,7 @@
     var count = o.mockupCount || 1, i = Math.min(state.mockIdx || 0, count - 1);
     var flip = count > 1 ? '<div class="vzoom" role="group" aria-label="Which mockup"><button data-act="v-prev" aria-label="Previous mockup"' + (i <= 0 ? " disabled" : "") + '>‹</button><span>' + (i + 1) + " / " + count + '</span><button data-act="v-next" aria-label="Next mockup"' + (i >= count - 1 ? " disabled" : "") + ">›</button></div>" : "";
     return '<div class="viewer" role="dialog" aria-label="Mockup full size">' +
-      '<div class="viewer-bar"><div class="t"><b>' + esc(o.num) + " · MOCKUP</b><span>" + esc(o.customer) + "</span></div>" + flip +
+      '<div class="viewer-bar"><div class="t"><b>' + esc(o.num) + " · MOCKUP</b><span>" + esc([o.orderName, o.customer].filter(Boolean).join(" · ")) + "</span></div>" + flip +
       '<div class="vzoom" role="group" aria-label="Mockup zoom"><button data-act="v-out" aria-label="Zoom out">−</button><span id="v-pct">100%</span><button data-act="v-in" aria-label="Zoom in">+</button></div>' +
       '<button class="vbtn" data-act="v-fit">FIT</button>' +
       '<button class="vbtn vclose" data-act="close">' + ICON.x + "CLOSE</button></div>" +
