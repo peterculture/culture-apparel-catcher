@@ -1,5 +1,9 @@
 /**
- * POST /api/misprints  { orderId, line, qty, size, garment, reason, note, requestId }
+ * POST /api/misprints  { orderId, items: [{ line, size, qty, garment }], reason, note, requestId }
+ *                      (the old one-size shape { orderId, line, qty, size, garment, ... } still works)
+ *
+ * 12-09 (IT request, Isaac): several sizes -- across the order's garments -- in ONE save. They share the
+ * reason and note, and all go in the same all-or-nothing request below (so the print shop is notified once).
  *
  * Records a misprint on the ORIGINAL order, in ONE all-or-nothing Salesforce request:
  *   Order      TotalQtyMisprints__c  += qty
@@ -46,6 +50,8 @@ export async function detailsMax(env) {
   } catch (_) { return DETAILS_MAX; }
 }
 const TOTAL_MAX = 999;
+/* Sizes per save. Salesforce's composite request takes 25 parts: the order + up to 24 order lines. */
+export const MAX_ITEMS = 24;
 
 function clean(s, max) {
   return String(s == null ? "" : s).replace(/[\r\n\t|]+/g, " ").replace(/\s+/g, " ").trim().slice(0, max);
@@ -93,6 +99,16 @@ export function parseTally(existing, knownSizes = []) {
   return { tally, other };
 }
 
+/** Several { size, qty } added to the tally in one go (12-09). */
+export function buildDetailsMany(existing, adds, knownSizes, max = DETAILS_MAX) {
+  const { tally, other } = parseTally(existing, [...adds.map((a) => a.size), ...(knownSizes || [])]);
+  for (const a of adds) tally.set(a.size, (tally.get(a.size) || 0) + a.qty);
+  const counts = formatTally(tally);
+  const withOther = other.length ? other.join(" | ") + " | " + counts : counts;
+  if (withOther.length <= max) return withOther;
+  return counts.length <= max ? counts : null;
+}
+
 /** "M - 7, L - 12" in size order (sizes we don't know keep the order they came in). */
 export function formatTally(tally) {
   return [...tally.entries()].map((e, i) => [e, i])
@@ -102,13 +118,8 @@ export function formatTally(tally) {
 
 /** The new Misprint Details text with qty added to size, or null if it can't fit. */
 export function buildDetails(existing, parts, max = DETAILS_MAX) {
-  const { qty, size, knownSizes } = parts;
-  const { tally, other } = parseTally(existing, [size, ...(knownSizes || [])]);
-  tally.set(size, (tally.get(size) || 0) + qty);
-  const counts = formatTally(tally);
-  const withOther = other.length ? other.join(" | ") + " | " + counts : counts;
-  if (withOther.length <= max) return withOther;
-  return counts.length <= max ? counts : null;   // no room: the typed text gives way to the counts
+  // no room: the typed text gives way to the counts (null when even the counts don't fit)
+  return buildDetailsMany(existing, [{ size: parts.size, qty: parts.qty }], parts.knownSizes, max);
 }
 
 /** "Navy Gildan 5000 Tee" -- how the tablet names a garment (colour + product, 40 characters). */
@@ -136,20 +147,31 @@ export async function onRequestPost({ request, env: siteEnv }) {
     if (!body || typeof body !== "object") return json({ error: "bad_request", message: "Nothing was sent." }, 400);
 
     const orderId = String(body.orderId || "");
-    const qty = Number(body.qty);
-    const size = clean(body.size, 10);
-    const garment = clean(body.garment, 40);
     const reason = String(body.reason || "");
     const note = clean(body.note, 80);
     const requestId = String(body.requestId || "");
-    const lineIdx = body.line === undefined || body.line === null ? null : body.line;
+    // 12-09: a list of sizes; the old one-size request is read as a list of one.
+    const rawItems = Array.isArray(body.items) ? body.items
+      : [{ line: body.line, size: body.size, qty: body.qty, garment: body.garment }];
 
     if (!SF_ID.test(orderId)) return json({ error: "bad_order_id", message: "That order is not valid. Refresh the list." }, 400);
-    if (!Number.isInteger(qty) || qty < 1 || qty > 99) return json({ error: "bad_qty", message: "Enter how many were misprinted (1 to 99)." }, 400);
-    if (!size) return json({ error: "bad_size", message: "Pick a size." }, 400);
+    if (!rawItems.length) return json({ error: "bad_qty", message: "Enter how many were misprinted for at least one size." }, 400);
+    if (rawItems.length > MAX_ITEMS) return json({ error: "bad_request", message: `Save at most ${MAX_ITEMS} sizes at a time.` }, 400);
+    const items = [];
+    for (const it of rawItems) {
+      const qty = Number(it && it.qty);
+      const size = clean(it && it.size, 10);
+      const lineIdx = !it || it.line === undefined || it.line === null ? null : it.line;
+      if (!Number.isInteger(qty) || qty < 1 || qty > 99) return json({ error: "bad_qty", message: "Enter how many were misprinted (1 to 99)." }, 400);
+      if (!size) return json({ error: "bad_size", message: "Pick a size." }, 400);
+      if (lineIdx !== null && !Number.isInteger(lineIdx)) return json({ error: "bad_request", message: "Refresh the page and try again." }, 400);
+      const dup = items.find((x) => x.size === size && x.lineIdx === lineIdx);
+      if (dup) { dup.qty += qty; continue; }   // same size twice: one count
+      items.push({ qty, size, lineIdx, garment: clean(it && it.garment, 40) });
+    }
     if (!REASONS.includes(reason)) return json({ error: "bad_reason", message: "Pick what went wrong." }, 400);
-    if (lineIdx !== null && !Number.isInteger(lineIdx)) return json({ error: "bad_request", message: "Refresh the page and try again." }, 400);
     if (!REQ_ID.test(requestId)) return json({ error: "bad_request", message: "Refresh the page and try again." }, 400);
+    const qtyAll = items.reduce((n, x) => n + x.qty, 0);
 
     return await withRequestId(env, requestId, 200, async () => {
     const who = auth.user.name;
@@ -159,35 +181,41 @@ export async function onRequestPost({ request, env: siteEnv }) {
 
     for (let attempt = 0; attempt < 3; attempt++) {
       const order = await loadOneOrder(env, orderId);
-      const line = findLine(order, lineIdx, garment);
-      const pool = line ? [line] : order.lines;
-      const onOrder = pool.some((l) => l.sizes.some((s) => s.size === size));
-      const isExtra = !onOrder && pool.some((l) => (l.extras || []).some((e) => e.size === size));
       const anySizes = order.lines.some((l) => l.sizes.length);
-      if (anySizes && !onOrder && !isExtra) {
-        return json({ error: "bad_size", message: `This order has no size ${size}. Pick a size from the list.` }, 400);
+      const placed = [];
+      for (const it of items) {
+        const line = findLine(order, it.lineIdx, it.garment);
+        const pool = line ? [line] : order.lines;
+        const onOrder = pool.some((l) => l.sizes.some((x) => x.size === it.size));
+        const isExtra = !onOrder && pool.some((l) => (l.extras || []).some((e) => e.size === it.size));
+        if (anySizes && !onOrder && !isExtra) {
+          return json({ error: "bad_size", message: `This order has no size ${it.size}${line ? " on " + garmentName(line) : ""}. Pick a size from the list.` }, 400);
+        }
+        // The Salesforce line for this size (the first, if the order lists the size more than once).
+        const cell = line && line.sizes.find((x) => x.size === it.size);
+        placed.push({ ...it, garment: line ? garmentName(line) : it.garment, isExtra, item: cell && cell.items && cell.items[0] });
       }
-      const newTotal = order.misprintTotal + qty;
+      const newTotal = order.misprintTotal + qtyAll;
       if (newTotal > TOTAL_MAX) {
         return json({ error: "too_many", message: "This order already has a very high misprint count. Tell a manager." }, 422);
       }
       // 11-19: notes full no longer blocks the save. The COUNT (order total + the size line, which the
       // Production Error / reprint screen reads) is always saved; only the note line is left out.
       const knownSizes = order.lines.flatMap((l) => [...l.sizes.map((x) => x.size), ...(l.extras || []).map((x) => x.size)]);
-      const details = buildDetails(order.misprintDetails, { qty, size, knownSizes }, await detailsMax(env));
+      const details = buildDetailsMany(order.misprintDetails, placed.map((p) => ({ size: p.size, qty: p.qty })), knownSizes, await detailsMax(env));
       const notesFull = !details;
-
-      // The Salesforce line for this size (the first, if the order lists the size more than once).
-      const cell = line && line.sizes.find((s) => s.size === size);
-      const item = cell && cell.items && cell.items[0];
 
       const subs = [{
         method: "PATCH", url: `/services/data/${v}/sobjects/Order/${order.id}`, referenceId: "order",
         httpHeaders: { "If-Unmodified-Since": HTTP_DATE(order.lastModified) },
         body: notesFull ? { TotalQtyMisprints__c: newTotal } : { TotalQtyMisprints__c: newTotal, Misprint_Details__c: details },
       }];
-      if (item) {
-        const sub = { method: "PATCH", url: `/services/data/${v}/sobjects/OrderItem/${item.id}`, referenceId: "line",
+      // One update per Salesforce order line, with every size that lands on it added up.
+      const byItem = new Map();
+      for (const p of placed) if (p.item) byItem.set(p.item.id, { item: p.item, qty: (byItem.has(p.item.id) ? byItem.get(p.item.id).qty : 0) + p.qty });
+      let n = 0;
+      for (const { item, qty } of byItem.values()) {
+        const sub = { method: "PATCH", url: `/services/data/${v}/sobjects/OrderItem/${item.id}`, referenceId: "line" + n++,
           body: { [field]: (damaged ? item.dmg : item.mis) + qty } };
         if (item.lm) sub.httpHeaders = { "If-Unmodified-Since": HTTP_DATE(item.lm) };
         subs.push(sub);
@@ -201,11 +229,15 @@ export async function onRequestPost({ request, env: siteEnv }) {
       const data = await resp.json().catch(() => null);
       const parts = data && Array.isArray(data.compositeResponse) ? data.compositeResponse : null;
       if (resp.status === 200 && parts && parts.length === subs.length && parts.every((p) => p.httpStatusCode >= 200 && p.httpStatusCode < 300)) {
+        const at = new Date().toISOString();
+        const saved = placed.map((p) => ({ qty: p.qty, size: p.size, garment: p.garment,
+          // where the count went on the order's lines (null = notes only, e.g. an extra size)
+          stored: p.item ? { field: damaged ? "damaged" : "misprinted", size: p.size } : null, extra: p.isExtra }));
         const result = {
           ok: true,
-          misprint: { qty, size, garment, reason, note, by: who, at: new Date().toISOString(),
-            // where the count went on the order's lines (null = notes only, e.g. an extra size)
-            stored: item ? { field: damaged ? "damaged" : "misprinted", size } : null, extra: isExtra },
+          // misprint: the first size, as before (older tablets read this); items: every size saved (12-09)
+          misprint: { ...saved[0], reason, note, by: who, at },
+          items: saved, reason, note, qty: qtyAll,
           orderId: order.id,
           misprintTotal: newTotal,
           notesFull,
