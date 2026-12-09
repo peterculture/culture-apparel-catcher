@@ -479,3 +479,23 @@ The order name (`Customer_Order_Name__c`, already read for packing slips) now sh
 
 Orders with no order name look as before (customer only). Search also matches the order name.
 If Salesforce can't read the field, the app carries on without it (`OPTIONAL_FIELDS` in `_orders.js`).
+
+## Report Misprint: several sizes in one save (12-09, IT request from Isaac)
+
+Catchers had to reopen Report Misprint for every size (about half of orders have misprints in more than one).
+Now:
+- Each size has its own **− count +**. Switch garments with the chips at the top; counts on the other
+  garment stay (a badge shows how many). "THIS SAVE: …" shows everything about to be saved.
+- **One reason and note per save.** One tap saves every size in ONE all-or-nothing Salesforce request
+  (`POST /api/misprints { items: [{ line, size, qty, garment }], reason, note }`): each size's order line gets
+  its count (Misprint or Damaged Quantity, by reason), `TotalQtyMisprints__c` goes up by the sum, Misprint
+  Details gets the combined tally, and the print shop is notified once. Several sizes on the same Salesforce
+  line are added up into one update; at most 24 sizes per save (Salesforce's 25-part limit).
+- If anything is refused (a size not on the order, an activated order, someone else changing it), **nothing**
+  is saved and the catcher is told why, as before.
+- After a save the sheet **stays open**: counts cleared, garment and reason kept, a green SAVED list at the top.
+  Log the next reason or tap **DONE**.
+- Missing garments: no new reason (Anthony, 12-09) — use **Other** with a note.
+
+The old one-size request (`{ line, qty, size, garment, reason }`) still works, so a tablet that hasn't
+refreshed yet keeps saving.

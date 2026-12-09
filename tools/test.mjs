@@ -504,6 +504,54 @@ await test("Misprint per size on the order line (for the Production Error screen
   ok(r.status === 504 && d.error === "unconfirmed", "timeout -> not sure it saved");
 });
 
+await test("Misprint: several sizes in one save (12-09, IT request from Isaac)", async () => {
+  reset(); const env = ENV(); const cookie = await signIn(env);
+  const O = "801000000000001AAA", G = "Navy Gildan 5000 Tee";
+  const line = (size) => db.items.find((i) => i.OrderId === O && i.Size__c === size);
+  const send = (b, id) => mis.onRequestPost({ request: req("POST", "/api/misprints", Object.assign({ orderId: O, requestId: id }, b), cookie), env });
+  let r = await send({ items: [{ line: 0, size: "M", qty: 2, garment: G }, { line: 0, size: "L", qty: 3, garment: G }, { line: 0, size: "S", qty: 1, garment: G }], reason: "Stained", note: "" }, "req-multi001");
+  let d = await r.json();
+  ok(r.status === 200 && d.qty === 6 && d.items.length === 3, "3 sizes, 6 misprints, one answer");
+  ok(line("M").Misprint_Quantity__c === 2 && line("L").Misprint_Quantity__c === 3 && line("S").Misprint_Quantity__c === 1, "each size's line got its own count");
+  ok(db.orders[0].TotalQtyMisprints__c === 6, "order total went up by the sum (6)");
+  const sent = JSON.parse(posts("/sobjects/Order/" + O)[0].body);
+  ok(/S - 1, M - 2, L - 3$/.test(sent.Misprint_Details__c), "Misprint Details: one combined tally, in size order: " + sent.Misprint_Details__c);
+  const comp = posts("/composite");
+  ok(comp.length === 1 && JSON.parse(comp[0].body).allOrNone === true && JSON.parse(comp[0].body).compositeRequest.length === 4, "ONE all-or-nothing request: the order + 3 lines");
+  ok(posts("/sobjects/Order/" + O).length === 1, "the order (and so the print-shop flow) is changed once");
+  ok(d.misprint && d.misprint.size === "M", "older tablets still find the first size in 'misprint'");
+  // same size twice in one list: one count; damaged reason -> Damaged Quantity on every line
+  r = await send({ items: [{ line: 0, size: "M", qty: 1, garment: G }, { line: 0, size: "M", qty: 2, garment: G }, { line: 0, size: "L", qty: 1, garment: G }], reason: "Hole / damaged" }, "req-multi002");
+  ok(r.status === 200 && line("M").Damaged_Quantity__c === 3 && line("L").Damaged_Quantity__c === 1, "same size twice adds up; Hole / damaged -> Damaged Quantity");
+  ok(line("M").Misprint_Quantity__c === 2, "Misprint Quantity untouched by a damaged save");
+  // one bad size -> nothing saved at all
+  const before = db.orders[0].TotalQtyMisprints__c, nPosts = posts("/composite").length;
+  r = await send({ items: [{ line: 0, size: "M", qty: 1, garment: G }, { line: 0, size: "5XL", qty: 1, garment: G }], reason: "Stained" }, "req-multi003");
+  ok(r.status === 400 && posts("/composite").length === nPosts && db.orders[0].TotalQtyMisprints__c === before, "a size not on the order -> 400, nothing written");
+  r = await send({ items: [{ line: 0, size: "M", qty: 0, garment: G }], reason: "Stained" }, "req-multi004");
+  ok(r.status === 400, "0 refused");
+  r = await send({ items: [], reason: "Stained" }, "req-multi005");
+  ok(r.status === 400, "empty list refused");
+  r = await send({ items: Array.from({ length: 25 }, () => ({ line: 0, size: "M", qty: 1, garment: G })), reason: "Stained" }, "req-multi006");
+  ok(r.status === 400, "more than 24 sizes in one save refused (Salesforce's 25-part limit)");
+  // activated order: every line refused -> order total and notes rolled back, nothing half-saved
+  reset(); const env2 = ENV(); const c2 = await signIn(env2);
+  behave.itemLocked = true;
+  r = await mis.onRequestPost({ request: req("POST", "/api/misprints", { orderId: O, items: [{ line: 0, size: "M", qty: 1, garment: G }, { line: 0, size: "L", qty: 1, garment: G }], reason: "Stained", requestId: "req-multi007" }, c2), env: env2 });
+  d = await r.json();
+  ok(r.status === 422 && /Nothing was saved/.test(d.message) && !db.orders[0].TotalQtyMisprints__c, "activated order: nothing saved, told why");
+});
+
+await test("Report Misprint sheet: a count per size, one save, stays open after saving (12-09)", async () => {
+  const js = readFileSync(join(root, "app.js"), "utf8");
+  const sheet = js.slice(js.indexOf("function misSheetHtml"), js.indexOf("function viewerHtml"));
+  ok(/data-act="mis-step"/.test(sheet) && !/data-act="mis-size"/.test(sheet), "per-size − / + counters instead of one size chip");
+  ok(/send\("mis", \{ orderId: o\.id, items: items, reason/.test(js), "the tablet sends every size in one request");
+  ok(/if \(kind === "mis" && keepMis\) \{ state\.mis = keepMis; state\.sheet = "mis"; \}/.test(js), "after a save the sheet stays open");
+  ok(/newMis\(state\.mis \? state\.mis\.line : 0, mReason/.test(js), "counts cleared, reason kept, new save id");
+  ok(/"mis-line": function \(el\) \{ state\.mis\.line = Number\(el\.getAttribute\("data-i"\)\); renderOverlay\(\); \}/.test(js), "switching garment keeps the other garment's counts");
+});
+
 await test("Misprint: validation rule message reaches the catcher", async () => {
   reset(); const env = ENV(); const cookie = await signIn(env);
   behave.validation = true;
