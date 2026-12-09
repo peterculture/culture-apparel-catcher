@@ -311,7 +311,7 @@
   function hasUnsaved() {
     var o = current(); if (!o) return false;
     if (state.sheet === "box" && state.box) return boxTotal(o, state.box) > 0;
-    if (state.sheet === "mis" && state.mis) return !!(state.mis.size || state.mis.reason || state.mis.note);
+    if (state.sheet === "mis" && state.mis) return misTotal(state.mis) > 0 || !!(state.mis.note || "").trim();
     if (state.sheet === "dup" && state.dup) return true;
     return false;
   }
@@ -1412,31 +1412,40 @@
   }
 
   function misSheetHtml(o) {
-    var m = state.mis, line = o.lines[m.line] || { sizes: [] };
+    var m = state.mis, line = o.lines[m.line] || { sizes: [] }, busy = !!state.saving;
     var lineChips = o.lines.length > 1 ? '<div><div class="sec-label">GARMENT</div><div class="chips">' + o.lines.map(function (l, i) {
-      return '<button class="chip" data-act="mis-line" data-i="' + i + '" aria-pressed="' + (m.line === i) + '">' + esc((l.color ? l.color + " " : "") + l.product) + "</button>";
+      var n = 0; for (var k in m.counts) if (k.split("|")[0] === String(i)) n += m.counts[k];
+      return '<button class="chip" data-act="mis-line" data-i="' + i + '" aria-pressed="' + (m.line === i) + '">' + esc((l.color ? l.color + " " : "") + l.product) +
+        (n ? '<span class="mis-badge">' + n + "</span>" : "") + "</button>";
     }).join("") + "</div></div>" : "";
     var sizes = line.sizes.concat(line.extras || []).map(function (s) {
-      return '<button class="chip size-chip" data-act="mis-size" data-v="' + esc(s.size) + '" aria-pressed="' + (m.size === s.size) + '">' + esc(s.size) + "</button>";
+      var k = misKey(m.line, s.size), q = m.counts[k] || 0;
+      return '<div class="mis-cell' + (q ? " on" : "") + '"><div class="mis-size">' + esc(s.size) + "</div>" +
+        '<div class="mis-step"><button data-act="mis-step" data-k="' + esc(k) + '" data-d="-1" aria-label="One fewer ' + esc(s.size) + '"' + (q && !busy ? "" : " disabled") + ">−</button>" +
+        '<div class="v" aria-live="polite">' + q + "</div>" +
+        '<button data-act="mis-step" data-k="' + esc(k) + '" data-d="1" aria-label="One more ' + esc(s.size) + '"' + (q < 99 && !busy ? "" : " disabled") + ">+</button></div></div>";
     }).join("");
     var reasons = state.reasons.map(function (r) {
       return '<button class="chip" data-act="mis-reason" data-v="' + esc(r) + '" aria-pressed="' + (m.reason === r) + '">' + esc(r) + "</button>";
     }).join("");
-    var ready = !!m.size && !!m.reason && m.qty > 0;
-    var label = state.saving ? "SAVING TO SALESFORCE…" : ready ? "SAVE MISPRINT · " + m.qty + " × " + m.size : !m.size ? "PICK A SIZE" : "PICK WHAT WENT WRONG";
+    var items = misItems(o, m), total = misTotal(m), ready = total > 0 && !!m.reason;
+    var label = busy ? "SAVING TO SALESFORCE…" : ready ? "SAVE " + total + (total === 1 ? " MISPRINT" : " MISPRINTS") : !total ? "ENTER HOW MANY PER SIZE" : "PICK WHAT WENT WRONG";
+    var savedLog = m.saved.length ? '<div class="mis-saved" role="status"><b>SAVED</b>' + m.saved.map(function (t) { return "<div>✓ " + esc(t) + "</div>"; }).join("") +
+      "<div class=\"hint\">Log another reason below, or tap DONE.</div></div>" : "";
     return '<div class="scrim mis"><div class="sheet" role="dialog" aria-label="Report a misprint">' +
       '<div class="sheet-head"><div class="sheet-title"><h2 class="warn">REPORT MISPRINT · ' + esc(o.num) + "</h2>" + sheetOrder(o) +
-      "<p>The print shop gets notified when this saves.</p></div>" +
+      "<p>Enter every size that went wrong, then save once. The print shop gets notified when it saves.</p></div>" +
       '<button class="x" data-act="close" aria-label="Close">' + ICON.x + "</button></div>" +
-      lineChips +
-      '<div class="row2"><div class="grow"><div class="sec-label">1 · SIZE</div><div class="chips small">' + (sizes || '<div class="hint">No sizes on this garment.</div>') + "</div></div>" +
-      '<div style="width:15.5rem"><div class="sec-label">2 · HOW MANY</div><div class="stepper" style="margin-top:.6rem">' +
-      '<button data-act="mis-minus" aria-label="One fewer">−</button><div class="v" aria-live="polite">' + m.qty + '</div><button data-act="mis-plus" aria-label="One more">+</button></div></div></div>' +
-      '<div><div class="sec-label">3 · WHAT WENT WRONG</div><div class="chips">' + reasons + "</div></div>" +
+      savedLog + lineChips +
+      '<div><div class="sec-label">1 · HOW MANY PER SIZE' + (o.lines.length > 1 ? ' <span style="color:var(--text-ghost)">· ' + esc((line.color ? line.color + " " : "") + line.product) + "</span>" : "") + '</div>' +
+      '<div class="mis-sizes">' + (sizes || '<div class="hint">No sizes on this garment.</div>') + "</div></div>" +
+      (items.length ? '<div class="mis-total">THIS SAVE: ' + esc(misSummary(o, items)) + " <b>= " + total + "</b></div>" : "") +
+      '<div><div class="sec-label">2 · WHAT WENT WRONG <span style="color:var(--text-ghost)">· one reason per save</span></div><div class="chips">' + reasons + "</div></div>" +
       '<div style="display:flex;flex-direction:column;gap:.5rem"><label for="mis-note" class="sec-label">NOTE <span style="color:var(--text-ghost)">(OPTIONAL)</span></label>' +
       '<input id="mis-note" class="note-in" maxlength="80" autocomplete="off" placeholder="e.g. ink smudge on left sleeve" value="' + esc(m.note) + '"></div>' +
-      '<button class="save warn' + (state.saving ? " busy" : "") + '" data-act="save-mis"' + (ready && !state.saving ? "" : " disabled") + ">" +
-      (state.saving ? '<span class="spin"></span>' : "") + label + "</button></div></div>";
+      '<div class="save-row ' + (m.saved.length ? "sz-save-row" : "mis-save-one") + '">' + (m.saved.length ? '<button class="save alt" data-act="close"' + (busy ? " disabled" : "") + ">DONE</button>" : "") +
+      '<button class="save warn' + (busy ? " busy" : "") + '" data-act="save-mis"' + (ready && !busy ? "" : " disabled") + ">" +
+      (busy ? '<span class="spin"></span>' : "") + label + "</button></div></div></div>";
   }
 
   function viewerHtml(o) {
@@ -1683,14 +1692,20 @@
           state.sz = null;
         } else if (kind === "mis" && o && r.data.misprint) {
           o.misprintTotal = r.data.misprintTotal;
-          var mp = r.data.misprint;
+          var mItems = r.data.items || [r.data.misprint], mReason = r.data.reason || r.data.misprint.reason;
+          var mQty = mItems.reduce(function (n, x) { return n + x.qty; }, 0);
           // Where it went on the order's lines: that's what the Production Error screen shows (10-27).
-          var where = mp.stored ? " Added to the " + mp.size + " line as " + mp.stored.field + " for the Production Error check."
-            : mp.extra ? " " + mp.size + " is an extra size (not on the order), so it's in the notes only." : "";
-          if (r.data.notesFull) where += " Misprint Details is full, so this one isn't written there; the count is saved.";
-          showToast({ kind: r.data.notesFull ? "unsure" : "ok", title: "MISPRINT SAVED", body: mp.qty + " × " + mp.size + " " + mp.garment + " · " + mp.reason + " is on " + o.num + "." + where + " The print shop has been notified." });
+          var extras = mItems.filter(function (x) { return !x.stored && x.extra; }).map(function (x) { return x.size; });
+          var where = mItems.some(function (x) { return x.stored; }) ? " Added to the order lines for the Production Error check." : "";
+          if (extras.length) where += " " + extras.join(", ") + (extras.length === 1 ? " is an extra size" : " are extra sizes") + " (not on the order), so in the notes only.";
+          if (r.data.notesFull) where += " Misprint Details is full, so this isn't written there; the counts are saved.";
+          var mLine = misSummary(o, mItems.map(function (x) { var li = -1; o.lines.forEach(function (l, i) { if (misGarment(l) === x.garment) li = i; }); return { line: li, size: x.size, qty: x.qty, garment: x.garment }; }));
+          showToast({ kind: r.data.notesFull ? "unsure" : "ok", title: mQty === 1 ? "MISPRINT SAVED" : mQty + " MISPRINTS SAVED", body: mLine + " · " + mReason + " is on " + o.num + "." + where + " The print shop has been notified." });
+          // Keep the sheet open for the next reason (12-09): counts cleared, same garment and reason, new save id.
+          var keepMis = newMis(state.mis ? state.mis.line : 0, mReason, (state.mis ? state.mis.saved : []).concat([mLine + " · " + mReason]));
         }
         state.sheet = null; state.box = null; state.mis = null; state.fin = null; state.dup = null; state.del = null; state.delMany = null;
+        if (kind === "mis" && keepMis) { state.mis = keepMis; state.sheet = "mis"; }
         if (kind === "box" && opts.andNew && o) {
           // SAVE BOX & NEW: only now that Salesforce has confirmed, open a fresh, blank box.
           state.box = newBox(o); state.sheet = "box";
@@ -1731,11 +1746,40 @@
     var first = o && o.lines[0] && o.lines[0].sizes[0];
     return { type: def ? def.value : "", cells: {}, sel: first ? cellKey(0, first.size) : null, copies: "1", requestId: newRequestId() };
   }
+  /* Report Misprint (12-09, IT request from Isaac): a count per size, on any of the order's garments, all
+   * saved at once with one reason and note. counts: { "line|size": qty }. After a save the sheet stays
+   * open (counts cleared, reason kept) so the next reason can be logged without reopening it. */
+  function newMis(line, reason, saved) {
+    return { line: line || 0, counts: {}, reason: reason || null, note: "", saved: saved || [], requestId: newRequestId() };
+  }
+  function misKey(i, size) { return i + "|" + size; }
+  function misTotal(m) { var n = 0; for (var k in m.counts) n += m.counts[k]; return n; }
+  function misGarment(l) { return ((l.color ? l.color + " " : "") + (l.product || "")).trim().slice(0, 40); }
+  /** The entered counts, in the order's garment and size order: [{ line, size, qty, garment }]. */
+  function misItems(o, m) {
+    var out = [];
+    o.lines.forEach(function (l, i) {
+      l.sizes.concat(l.extras || []).forEach(function (s) {
+        var q = m.counts[misKey(i, s.size)];
+        if (q > 0) out.push({ line: i, size: s.size, qty: q, garment: misGarment(l) });
+      });
+    });
+    return out;
+  }
+  /** "Camo HEAVY CREW: M 2 · L 3 | Black 1001: S 1" -- what's about to be (or was) saved. */
+  function misSummary(o, items) {
+    var by = [];
+    items.forEach(function (it) {
+      var g = by.filter(function (x) { return x.line === it.line; })[0];
+      if (!g) { g = { line: it.line, garment: it.garment, parts: [] }; by.push(g); }
+      g.parts.push(it.size + " " + it.qty);
+    });
+    return by.map(function (g) { return (o.lines.length > 1 ? g.garment + ": " : "") + g.parts.join(" · "); }).join(" | ");
+  }
   function saveMis() {
-    var o = current(), m = state.mis; if (!o || !m || !m.size || !m.reason) return;
-    var line = o.lines[m.line] || {};
-    var garment = ((line.color ? line.color + " " : "") + (line.product || "")).trim().slice(0, 40);
-    send("mis", { orderId: o.id, line: m.line, qty: m.qty, size: m.size, garment: garment, reason: m.reason, note: (m.note || "").trim(), requestId: m.requestId });
+    var o = current(), m = state.mis; if (!o || !m || !m.reason) return;
+    var items = misItems(o, m); if (!items.length) return;
+    send("mis", { orderId: o.id, items: items, reason: m.reason, note: (m.note || "").trim(), requestId: m.requestId });
   }
 
   /* ------------------------------------------------------------- PIN ----- */
@@ -1940,7 +1984,7 @@
       state.sheet = "box"; state.toast = null; renderToast(); renderOverlay();
     },
     "open-mis": function () {
-      state.mis = { line: 0, size: null, qty: 1, reason: null, note: "", requestId: newRequestId() };
+      state.mis = newMis(0, null, []);
       state.sheet = "mis"; state.toast = null; renderToast(); renderOverlay();
     },
     close: function () { if (state.saving) return; state.sheet = null; state.delMany = null; state.sz = null; renderOverlay(); },
@@ -2041,11 +2085,15 @@
       if (state.fin.fulfillment) p.fulfillment = true;
       send("fin", p);
     },
-    "mis-line": function (el) { state.mis.line = Number(el.getAttribute("data-i")); state.mis.size = null; renderOverlay(); },
-    "mis-size": function (el) { state.mis.size = el.getAttribute("data-v"); renderOverlay(); },
+    "mis-line": function (el) { state.mis.line = Number(el.getAttribute("data-i")); renderOverlay(); },   // counts on the other garment stay
+    "mis-step": function (el) {
+      if (state.saving) return;
+      var k = el.getAttribute("data-k"), d = Number(el.getAttribute("data-d")), c = state.mis.counts;
+      c[k] = Math.max(0, Math.min(99, (c[k] || 0) + d));
+      if (!c[k]) delete c[k];
+      renderOverlay();
+    },
     "mis-reason": function (el) { state.mis.reason = el.getAttribute("data-v"); renderOverlay(); },
-    "mis-minus": function () { state.mis.qty = Math.max(1, state.mis.qty - 1); renderOverlay(); },
-    "mis-plus": function () { state.mis.qty = Math.min(99, state.mis.qty + 1); renderOverlay(); },
     "save-mis": saveMis,
     retry: function () { if (state.pending) { var p = state.pending; state.pending = null; send(p.kind, p.payload, p.opts); } },
     dismiss: function () { clearTimeout(toastTimer); state.toast = null; renderToast(); },
