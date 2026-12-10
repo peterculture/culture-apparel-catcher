@@ -712,7 +712,7 @@
       return '<button class="card" data-act="pick" data-id="' + esc(o.id) + '" data-q="' + esc(searchKey(o)) + '" aria-pressed="' + (o.id === state.pastSelId) + '">' +
         '<span class="thumb">' + ICON.box + "</span>" +
         '<span class="card-body"><span class="card-num">' + esc(o.num) + (o.lines.some(function (l) { return l.changed; }) ? '<span class="sz-tag small">SIZES CHANGED</span>' : "") + "</span>" + orderNameHtml(o, "card-name") +
-        '<span class="card-cust">' + esc(o.customer) + "</span>" + deliveryBadge(o) +
+        '<span class="card-cust">' + esc(o.customer) + "</span>" + deliveryBadge(o) + partialBadge(o) +
         '<span class="card-meta">' + o.boxes.length + (o.boxes.length === 1 ? " box" : " boxes") + (o.lastBoxAt ? " · last box " + esc(fmtDate(o.lastBoxAt)) + " " + esc(fmtTime(o.lastBoxAt)) : "") + "</span>" + tag + "</span></button>";
     }).join("");
     var body, sc = state.scr.past, rows = showsRows(sc);
@@ -748,7 +748,7 @@
       return '<button class="card' + (o.inProduction ? "" : " moved") + '" data-act="pick" data-id="' + esc(o.id) + '" data-q="' + esc(searchKey(o)) + '" aria-pressed="' + sel + '">' +
         '<span class="thumb">' + thumb + "</span>" +
         '<span class="card-body"><span class="card-num">' + esc(o.num) + (o.lines.some(function (l) { return l.changed; }) ? '<span class="sz-tag small">SIZES CHANGED</span>' : "") + "</span>" + orderNameHtml(o, "card-name") +
-        '<span class="card-cust">' + esc(o.customer) + "</span>" + deliveryBadge(o) +
+        '<span class="card-cust">' + esc(o.customer) + "</span>" + deliveryBadge(o) + partialBadge(o) +
         progressHtml(o) + tag + "</span></button>";
     }).join("");
     var body, sc = state.scr.board, rows = showsRows(sc);
@@ -812,8 +812,9 @@
     return '<main class="detail">' +
       '<button class="back narrow-only" data-act="back">' + ICON.back + "ALL ORDERS</button>" + banner +
       '<div class="d-top">' + mock + '<div class="d-id"><h2 class="d-num">' + esc(o.num) + "</h2>" + orderNameHtml(o, "d-name") +
-      '<div class="d-cust">' + esc(o.customer) + "</div>" + deliveryBadge(o, "dm-big") +
+      '<div class="d-cust">' + esc(o.customer) + "</div>" + deliveryBadge(o, "dm-big") + partialBadge(o, "dm-big") +
       '<div class="d-meta">Print date ' + esc(fmtDate(o.printDate)) + (o.specs ? " · " + esc(o.specs) : "") + "</div></div></div>" +
+      partialHtml(o) +
       '<div class="panel">' + (lines || '<div class="hint">No garment sizes on this order in Salesforce.</div>') + "</div>" +
       '<div class="stats"><div class="stat"><div class="l">BOXES</div><div class="v">' + o.boxes.length + "</div></div>" +
       '<div class="stat"><div class="l">BOXED</div><div class="v">' + boxed + " <small>/ " + o.total + (split.extra ? " · +" + split.extra + " extra" : "") + "</small></div></div>" +
@@ -989,8 +990,8 @@
       (open ? open + (open === 1 ? " box" : " boxes") + " can still be edited or deleted. Each box can be changed for 7 days after it was saved."
             : "Every box on this order is past its 7-day review period, so it's read-only.") + "</div>" +
       '<div class="d-top"><div class="d-id"><h2 class="d-num">' + esc(o.num) + "</h2>" + orderNameHtml(o, "d-name") +
-      '<div class="d-cust">' + esc(o.customer) + "</div>" + deliveryBadge(o, "dm-big") +
-      '<div class="d-meta">Print date ' + esc(fmtDate(o.printDate)) + " · " + esc(where) + (o.finished ? " · Packaging Count " + o.finishedCount : "") + "</div></div></div>" +
+      '<div class="d-cust">' + esc(o.customer) + "</div>" + deliveryBadge(o, "dm-big") + partialBadge(o, "dm-big") +
+      '<div class="d-meta">Print date ' + esc(fmtDate(o.printDate)) + " · " + esc(where) + (o.finished ? " · Packaging Count " + o.finishedCount : "") + "</div></div></div>" + partialHtml(o) +
       '<div class="stats"><div class="stat"><div class="l">BOXES</div><div class="v">' + o.boxes.length + "</div></div>" +
       '<div class="stat"><div class="l">BOXED</div><div class="v">' + boxed + " <small>/ " + o.total + (split.extra ? " · +" + split.extra + " extra" : "") + "</small></div></div>" +
       '<div class="stat"><div class="l">EDITABLE</div><div class="v">' + open + "</div></div></div>" +
@@ -1005,6 +1006,25 @@
     if (!d || !d.label) return "";
     var key = /^[a-z]+$/.test(d.key) ? d.key : "other";
     return '<span class="dm dm-' + key + (cls ? " " + cls : "") + '" title="Delivery method">' + esc(d.label) + "</span>";
+  }
+
+  /* Partial orders (12-10, IT request), the Forge's rules and words: while Receiving is Partial the order
+   * shows what's still to receive; ticked Print With What We Have = PRINTING SHORT. Counts aren't lowered
+   * (Anthony 12-10): the chip and the missing sizes only. o.partial is null otherwise. */
+  function partialBadge(o, cls) {
+    var p = o && o.partial; if (!p) return "";
+    return '<span class="dm ' + (p.printingShort ? "dm-short" : "dm-partial") + (cls ? " " + cls : "") + '" title="Garments still to receive">' +
+      (p.printingShort ? "PRINTING SHORT" : "PARTIAL") + "</span>";
+  }
+  function partialHtml(o) {
+    var p = o && o.partial; if (!p) return "";
+    var missing = (p.missing || []).map(function (m) { return esc(m.size) + " " + m.qty; }).join(" · ");
+    var who = p.printingShort && (p.by || p.at) ? "Printing with what we have" + (p.by ? " · allowed by " + esc(p.by) : "") + (p.at ? " · " + esc(fmtDate(p.at)) : "") : "";
+    return '<div class="short-box' + (p.printingShort ? "" : " partial") + '" role="note">' +
+      '<div class="t">' + ICON.box + "<b>Still to receive:</b> " + esc(p.note || "not written down yet") + (p.printingShort ? " · printing with what we have" : "") + "</div>" +
+      (missing ? '<div class="m">Missing: ' + missing + "</div>" : "") +
+      (who ? '<div class="w">' + who + "</div>" : "") +
+      '<div class="h">Box what came in. The missing garments are expected later' + (p.printingShort ? " on a make-up run." : ".") + "</div></div>";
   }
 
   function isFulfillment(o) { return !!o.finished && Number(o.finishedCount) === 0 && !o.boxes.length; }
