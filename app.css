@@ -161,6 +161,15 @@ button:focus-visible, input:focus-visible { outline: 3px solid var(--warn-soft);
 .mis-total b { font-family: 'Oswald'; }
 .mis-saved { padding: .8rem 1rem; border-radius: .9rem; border: 1px solid var(--ok-strong); background: var(--ok-bg); color: var(--ok-text); font: 500 1rem/1.45 'Archivo'; display: flex; flex-direction: column; gap: .2rem; }
 .mis-saved b { font: 700 .95rem/1 'Oswald'; letter-spacing: .1em; margin-bottom: .2rem; }
+/* Report Misprint: Add / Remove (12-10) */
+.mis-modes { display: grid; grid-template-columns: 1fr 1fr; gap: .7rem; }
+.mis .mis-modes .chip.mis-rm[aria-pressed="true"] { border-color: var(--accent); background: var(--danger-bg); color: var(--danger-text); }
+.mis-logged { display: block; margin-top: .3rem; font: 600 .85rem/1 'Archivo'; letter-spacing: 0; color: var(--text-muted); }
+.mis-cell.rm.on { border-color: var(--accent); background: var(--danger-bg); }
+.mis-cell.rm.on .v { border-color: var(--accent); color: var(--danger-text); }
+.mis-total.rm { border-color: var(--accent); background: var(--danger-bg); color: var(--danger-text); }
+.mis-confirm { padding: .85rem 1rem; border-radius: .9rem; border: 2px solid var(--accent); background: var(--danger-bg); color: var(--danger-text); font: 500 1rem/1.45 'Archivo'; display: flex; flex-direction: column; gap: .3rem; }
+.mis-confirm b { font: 700 1.05rem/1.2 'Oswald'; letter-spacing: .06em; }
 .row2 { display: flex; gap: 1.25rem; flex-wrap: wrap; }
 .grow { flex: 1; min-width: 15rem; display: flex; flex-direction: column; gap: .6rem; }
 .qty-show { height: 6rem; border-radius: 1rem; background: var(--h-0A0A0C); border: 2px solid var(--border); display: flex; align-items: center; justify-content: center; font: 700 4rem/1 'Oswald'; color: var(--h-4A4A52); }
@@ -336,6 +345,7 @@ body.narrow .fin-row { grid-template-columns: 1fr; }
 .review-banner b { display: block; font: 700 1.15rem/1.2 'Oswald'; letter-spacing: .06em; color: var(--text-primary); margin-bottom: .25rem; }
 .sheet-title h2.danger { color: var(--danger-text); }
 .save.danger { background: var(--h-8E241B); }
+.save.danger:disabled { background: var(--surface-card); color: var(--text-muted); }   /* Remove misprints with nothing picked (12-10) */
 .save.danger.busy:disabled { background: var(--h-8E241B); color: var(--h-FFFFFF); }
 
 /* ---------- sign-in note (the old 5-minute timer is gone; .who-left is unused) ---------- */
