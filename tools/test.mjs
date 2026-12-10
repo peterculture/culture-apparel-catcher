@@ -550,8 +550,65 @@ await test("Report Misprint sheet: a count per size, one save, stays open after 
   ok(/data-act="mis-step"/.test(sheet) && !/data-act="mis-size"/.test(sheet), "per-size − / + counters instead of one size chip");
   ok(/send\("mis", \{ orderId: o\.id, items: items, reason/.test(js), "the tablet sends every size in one request");
   ok(/if \(kind === "mis" && keepMis\) \{ state\.mis = keepMis; state\.sheet = "mis"; \}/.test(js), "after a save the sheet stays open");
-  ok(/newMis\(state\.mis \? state\.mis\.line : 0, mReason/.test(js), "counts cleared, reason kept, new save id");
+  ok(/newMis\(state\.mis \? state\.mis\.line : 0, mRemoved \? \(state\.mis && state\.mis\.reason\) : mReason/.test(js), "counts cleared, reason kept, new save id");
   ok(/"mis-line": function \(el\) \{ state\.mis\.line = Number\(el\.getAttribute\("data-i"\)\); renderOverlay\(\); \}/.test(js), "switching garment keeps the other garment's counts");
+});
+
+await test("Misprint: remove misprints logged by mistake (12-10, IT request)", async () => {
+  reset(); const env = ENV(); const cookie = await signIn(env);
+  const O = "801000000000001AAA", G = "Navy Gildan 5000 Tee";
+  const line = (size) => db.items.find((i) => i.OrderId === O && i.Size__c === size);
+  const send = (b, id) => mis.onRequestPost({ request: req("POST", "/api/misprints", Object.assign({ orderId: O, requestId: id }, b), cookie), env });
+  // log some first: M 3 + L 2 misprinted, L 1 damaged -> total 6
+  await send({ items: [{ line: 0, size: "M", qty: 3, garment: G }, { line: 0, size: "L", qty: 2, garment: G }], reason: "Stained" }, "req-rmv00001");
+  await send({ items: [{ line: 0, size: "L", qty: 1, garment: G }], reason: "Hole / damaged" }, "req-rmv00002");
+  ok(db.orders[0].TotalQtyMisprints__c === 6 && /M - 3, L - 3$/.test(db.orders[0].Misprint_Details__c), "set up: total 6, tally M 3, L 3: " + db.orders[0].Misprint_Details__c);
+  const nComp = posts("/composite").length;
+  let r = await send({ remove: true, kind: "misprinted", items: [{ line: 0, size: "M", qty: 2, garment: G }, { line: 0, size: "L", qty: 2, garment: G }] }, "req-rmv00003");
+  let d = await r.json();
+  ok(r.status === 200 && d.removed === true && d.kind === "misprinted" && d.qty === 4, "removed 4 misprinted");
+  ok(line("M").Misprint_Quantity__c === 1 && line("L").Misprint_Quantity__c === 0, "lines go down: M 3 -> 1, L 2 -> 0");
+  ok(line("L").Damaged_Quantity__c === 1, "Damaged Quantity untouched by a misprinted removal");
+  ok(db.orders[0].TotalQtyMisprints__c === 2 && d.misprintTotal === 2, "order total 6 -> 2");
+  ok(/M - 1, L - 1$/.test(db.orders[0].Misprint_Details__c), "tally goes down too: " + db.orders[0].Misprint_Details__c);
+  ok(posts("/composite").length === nComp + 1 && JSON.parse(posts("/composite").pop().body).allOrNone === true, "one all-or-nothing request");
+  // damaged: down to 0 -> the size drops out of the tally
+  r = await send({ remove: true, kind: "damaged", items: [{ line: 0, size: "L", qty: 1, garment: G }] }, "req-rmv00004");
+  ok(r.status === 200 && line("L").Damaged_Quantity__c === 0 && db.orders[0].TotalQtyMisprints__c === 1, "damaged removed: L 1 -> 0, total 1");
+  ok(/M - 1$/.test(db.orders[0].Misprint_Details__c) && !/L - /.test(db.orders[0].Misprint_Details__c), "L at 0 is dropped from the tally: " + db.orders[0].Misprint_Details__c);
+  // more than is logged -> refused, nothing saved
+  const before = JSON.stringify([db.orders[0].TotalQtyMisprints__c, line("M").Misprint_Quantity__c]); const n2 = posts("/composite").length;
+  r = await send({ remove: true, kind: "misprinted", items: [{ line: 0, size: "M", qty: 2, garment: G }] }, "req-rmv00005");
+  d = await r.json();
+  ok(r.status === 422 && /Only 1 M misprinted is logged/.test(d.message) && /Nothing was saved/.test(d.message), "can't remove more than is logged: " + d.message);
+  ok(posts("/composite").length === n2 && JSON.stringify([db.orders[0].TotalQtyMisprints__c, line("M").Misprint_Quantity__c]) === before, "nothing written");
+  r = await send({ remove: true, kind: "misprinted", items: [{ line: 0, size: "S", qty: 1, garment: G }] }, "req-rmv00006");
+  ok(r.status === 422, "a size with nothing logged: refused");
+  r = await send({ remove: true, kind: "stained", items: [{ line: 0, size: "M", qty: 1, garment: G }] }, "req-rmv00007");
+  ok(r.status === 400, "kind must be misprinted or damaged");
+  r = await send({ remove: true, kind: "misprinted", items: [{ line: 0, size: "M", qty: 1, garment: G }] }, "req-rmv00008");
+  ok(r.status === 200 && line("M").Misprint_Quantity__c === 0 && db.orders[0].TotalQtyMisprints__c === 0, "last one removed: all back to 0");
+  // activated order: refused, nothing half-saved
+  reset(); const env2 = ENV(); const c2 = await signIn(env2);
+  line("M").Misprint_Quantity__c = 2; db.orders[0].TotalQtyMisprints__c = 2; behave.itemLocked = true;
+  r = await mis.onRequestPost({ request: req("POST", "/api/misprints", { orderId: O, remove: true, kind: "misprinted", items: [{ line: 0, size: "M", qty: 1, garment: G }], requestId: "req-rmv00009" }, c2), env: env2 });
+  d = await r.json();
+  ok(r.status === 422 && /did not remove/.test(d.message) && /Nothing was saved/.test(d.message) && db.orders[0].TotalQtyMisprints__c === 2, "activated order: nothing removed, told why");
+  // logging still works the same after (regression)
+  behave.itemLocked = false;
+  r = await mis.onRequestPost({ request: req("POST", "/api/misprints", { orderId: O, items: [{ line: 0, size: "M", qty: 1, garment: G }], reason: "Stained", requestId: "req-rmv00010" }, c2), env: env2 });
+  ok(r.status === 200 && db.orders[0].TotalQtyMisprints__c === 3, "adding still works: 2 + 1 = 3");
+});
+
+await test("Report Misprint sheet: Add / Remove switch (12-10)", async () => {
+  const js = readFileSync(join(root, "app.js"), "utf8");
+  const sheet = js.slice(js.indexOf("function misSheetHtml"), js.indexOf("function viewerHtml"));
+  ok(/data-act="mis-mode" data-v="remove"/.test(sheet) && /anyLogged\(o\) \|\| rm/.test(sheet), "REMOVE LOGGED shows once something is logged");
+  ok(/data-act="mis-kind"/.test(sheet) && /misLogged\(o, k, m\.kind\)/.test(sheet), "pick misprinted or damaged; each size shows how many are logged");
+  ok(/var max = state\.mis\.mode === "remove" \? misLogged\(current\(\), k, state\.mis\.kind\) : 99;/.test(js), "can't step past what's logged");
+  ok(/if \(!m\.confirm\) \{ m\.confirm = true; renderOverlay\(\); return; \}/.test(js), "two taps: confirm before removing");
+  ok(/remove: true, kind: m\.kind, items: items/.test(js), "sends a removal with the kind");
+  ok(/state\.mis\.mode = mode; state\.mis\.counts = \{\};/.test(js), "switching Add/Remove clears the counts");
 });
 
 await test("Misprint: validation rule message reaches the catcher", async () => {

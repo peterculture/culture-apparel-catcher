@@ -526,3 +526,19 @@ Now:
 
 The old one-size request (`{ line, qty, size, garment, reason }`) still works, so a tablet that hasn't
 refreshed yet keeps saving.
+
+## Remove misprints logged by mistake (12-10, IT request from Anthony)
+
+Report Misprint has an **ADD MISPRINTS / REMOVE LOGGED** switch (Remove shows once the order has something
+logged). In Remove:
+1. Pick **MISPRINTED** or **DAMAGED** (that's what the order lines store; the original reason isn't kept).
+2. Each size shows how many are logged on that garment; − / + picks how many to take off, never more
+   than are logged. Several sizes across garments in one go.
+3. **REMOVE N …** shows what will come off and the new order total; **YES, REMOVE N** saves.
+
+One all-or-nothing Salesforce request (`POST /api/misprints { remove: true, kind, items }`): each size's
+line goes down (Misprint or Damaged Quantity), `TotalQtyMisprints__c` goes down by the sum, and that size's
+number in the Misprint Details tally goes down (dropped at 0). Changing Misprint Details notifies the print
+shop — for a removal that's the correction (Anthony, 12-10). If the size wasn't in the tally, the notes are
+left as they are. More than is logged, an activated order, or a refused save: nothing is changed and the
+catcher is told why. Adding misprints works exactly as before.
