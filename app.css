@@ -269,6 +269,17 @@ img[data-mock].ready + .mock-wait { display: none; }
 .dm-delivery { background: var(--h-0F2427); color: var(--h-8CD5DE); border-color: var(--h-2F8790); }
 .dm-split { background: var(--h-2B1424); color: var(--h-F0A8D2); border-color: var(--h-96497C); }
 .dm-none, .dm-other { background: var(--surface-input); color: var(--text-muted); border-color: var(--border-strong); }
+/* Partial orders (12-10): the Forge's amber "Printing short" */
+.dm-short { background: var(--warn-bg); color: var(--warn-soft); border-color: var(--warn); }
+.dm-partial { background: var(--surface-input); color: var(--warn-soft); border-color: var(--warn); border-style: dashed; }
+.short-box { margin: .25rem 0 1rem; padding: .85rem 1rem; border-radius: .9rem; border: 1px solid var(--warn); background: var(--warn-bg); color: var(--warn-soft);
+  font: 500 1.05rem/1.4 'Archivo'; display: flex; flex-direction: column; gap: .3rem; }
+.short-box.partial { border-style: dashed; }
+.short-box .t { display: flex; align-items: flex-start; gap: .5rem; }
+.short-box .t svg { width: 1.3rem; height: 1.3rem; flex: none; margin-top: .1rem; }
+.short-box .t b { font-weight: 700; margin-right: .25rem; white-space: nowrap; }
+.short-box .m { font: 700 1.2rem/1.2 'Oswald'; letter-spacing: .04em; padding-left: 1.8rem; }
+.short-box .w, .short-box .h { font-size: .92rem; color: var(--text-secondary); padding-left: 1.8rem; }
 .tag.done { background: var(--ok-bg); color: var(--ok-text); border: 1px solid var(--ok-strong); }
 .moved-banner { display: flex; gap: .9rem; align-items: center; padding: 1rem 1.2rem; border-radius: 1rem; background: var(--warn-bg); border: 2px solid var(--warn); color: var(--warn-soft); font: 500 1.05rem/1.4 'Archivo'; }
 .moved-banner b { display: block; font: 700 1.15rem/1.2 'Oswald'; letter-spacing: .06em; color: var(--h-F2D29A); margin-bottom: .2rem; }
