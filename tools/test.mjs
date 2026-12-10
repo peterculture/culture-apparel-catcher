@@ -102,6 +102,8 @@ globalThis.fetch = async (url, init = {}) => {
       if (behave.noDeliveryField && /Shipping_Delivery__c/.test(q)) return res(400, [{ errorCode: "INVALID_FIELD", message: "No such column 'Shipping_Delivery__c' on entity 'Order'" }]);
       // Salesforce's real wording (Production, 11-11): the error echoes part of the query, other field names included.
       if (behave.noAnswerField && /Size_Swap_Answer__c/.test(q)) return res(400, [{ errorCode: "INVALID_FIELD", message: "\nShipping_Delivery__c, Size_Changes__c, Size_Swap_Answer__c FROM Order WHERE\n                                       ^\nERROR at Row:1:Column:64\nNo such column 'Size_Swap_Answer__c' on entity 'Order'. If you are attempting to use a custom field, be sure to append the '__c' after the custom field name. Please reference your WSDL or the describe call for the appropriate names." }]);
+      // 12-10: the app's login can't read the partial-order fields yet (Production today): Salesforce names one.
+      if (behave.noPartialFields && /Print_Short_Sizes__c/.test(q)) return res(400, [{ errorCode: "INVALID_FIELD", message: "No such column 'Print_Short_Sizes__c' on entity 'Order'." }]);
       const idm = q.match(/AND Id = '([^']+)'/);
       const carry = /Packaging_Count__c = null/.test(q) ? (q.match(/Id IN \(([^)]*)\)/) || [, ""])[1] : "";
       const review = !/Order_Substatus__c = 'Production'/.test(q) ? (q.match(/Id IN \(([^)]*)\)/) || [, ""])[1] : null;
@@ -1586,6 +1588,43 @@ await test("Order name on every card, order panel and order pop-up (12-07)", asy
   ok(fns.orderNameHtml({ orderName: "Team <Tees>" }, "card-name") === '<span class="card-name">Team &lt;Tees></span>', "name is escaped");
   ok(fns.sheetOrder({ orderName: "Team Tees", customer: "RGRDLSS" }) === '<div class="sheet-order">Team Tees · RGRDLSS</div>', "pop-up line: name · customer");
   ok(fns.sheetOrder({ orderName: "", customer: "RGRDLSS" }) === '<div class="sheet-order">RGRDLSS</div>', "no name -> customer only");
+});
+
+await test("Partial orders: still to receive / printing short, as the Forge shows it (12-10, IT request)", async () => {
+  const om = await mod("_orders"); om._resetOptionalOff();
+  ok(JSON.stringify(om.parseShortSizes("M:6, L:4, junk, XL : 0, 2xl:2")) === '[{"size":"M","qty":6},{"size":"L","qty":4},{"size":"2XL","qty":2}]', "Print Short Sizes 'M:6, L:4' read; junk and 0 skipped");
+  ok(om.partialOf({ Receiving_Status__c: "Staged", Print_With_What_We_Have__c: true }) === null, "not Partial -> nothing (the STATUS decides, like the Forge)");
+  ok(om.partialOf({}) === null, "fields not read -> nothing");
+  const p = om.partialOf({ Receiving_Status__c: "Partial", Partial_Check_in_Missing_Items__c: "Short 6 M,\n 4 L", Print_With_What_We_Have__c: true, Print_Short_Sizes__c: "M:6, L:4", Print_Short_By__c: "Gian", Print_Short_At__c: "2026-12-10T15:20:00.000Z" });
+  ok(p && p.printingShort === true && p.note === "Short 6 M, 4 L" && p.missing.length === 2 && p.by === "Gian", "ticked + Partial -> printing short, note, missing sizes, who");
+  const q = om.partialOf({ Receiving_Status__c: "Partial", Partial_Check_in_Missing_Items__c: null, Print_With_What_We_Have__c: false, Print_Short_By__c: "old" });
+  ok(q && q.printingShort === false && q.note === "" && q.by === "", "Partial, not ticked -> partial only, no 'allowed by'");
+
+  reset(); const env = ENV(); const cookie = await signIn(env);
+  Object.assign(db.orders[0], { Receiving_Status__c: "Partial", Partial_Check_in_Missing_Items__c: "Short 6 M", Print_With_What_We_Have__c: true, Print_Short_Sizes__c: "M:6", Print_Short_By__c: "Gian", Print_Short_At__c: "2026-12-10T15:20:00.000Z" });
+  let list = (await (await orders.onRequestGet({ request: req("GET", "/api/orders", null, cookie), env })).json()).orders;
+  let o = list.find((x) => x.id === db.orders[0].Id), other = list.find((x) => x.id !== db.orders[0].Id);
+  ok(o && o.partial && o.partial.printingShort && o.partial.missing[0].size === "M" && o.total === list.find((x) => x.id === o.id).total, "board order carries partial (counts not lowered)");
+  ok(other && other.partial === null, "other orders: partial null");
+  const q1 = calls.map((c) => decodeURIComponent(c.url).replace(/\+/g, " ")).find((u) => /FROM Order WHERE/.test(u)) || "";
+  ok(["Receiving_Status__c", "Partial_Check_in_Missing_Items__c", "Print_With_What_We_Have__c", "Print_Short_Sizes__c", "Print_Short_By__c", "Print_Short_At__c"].every((f) => q1.includes(f)), "the order query asks for all six fields");
+
+  // the app's login can't read them yet: the WHOLE group is dropped in one go, the board still loads
+  reset(); om._resetOptionalOff(); const env2 = ENV(); const c2 = await signIn(env2);
+  behave.noPartialFields = true;
+  const r = await orders.onRequestGet({ request: req("GET", "/api/orders", null, c2), env: env2 });
+  list = (await r.json()).orders;
+  ok(r.status === 200 && list.length > 0 && list.every((x) => x.partial === null), "board loads; no partial shown");
+  const orderQs = calls.map((c) => decodeURIComponent(c.url).replace(/\+/g, " ")).filter((u) => /FROM Order WHERE/.test(u));
+  const last = orderQs[orderQs.length - 1] || "";
+  ok(!/Receiving_Status__c|Print_With_What_We_Have__c|Partial_Check_in_Missing_Items__c/.test(last), "all six left out after ONE refusal (not one retry per field)");
+  ok(/Shipping_Delivery__c/.test(last) && /Customer_Order_Name__c/.test(last), "other optional fields still read");
+  behave.noPartialFields = false; om._resetOptionalOff();
+  const apex = readFileSync(join(root, "tools/catcher-app-access.apex"), "utf8");
+  ok(["Receiving_Status__c", "Partial_Check_in_Missing_Items__c", "Print_With_What_We_Have__c", "Print_Short_Sizes__c", "Print_Short_By__c", "Print_Short_At__c"].every((f) => new RegExp("'Order\\." + f + "' => false").test(apex)), "access script grants read on all six");
+  const js = readFileSync(join(root, "app.js"), "utf8");
+  ok((js.match(/deliveryBadge\(o\) \+ partialBadge\(o\)/g) || []).length === 2 && (js.match(/partialBadge\(o, "dm-big"\)/g) || []).length === 2, "chip on both card lists and both order panels");
+  ok((js.match(/partialHtml\(o\) \+/g) || []).length === 2 && /Still to receive:/.test(js) && /printing with what we have/.test(js) && /PRINTING SHORT/.test(js), "still-to-receive box with the Forge's words");
 });
 
 await test("Delivery Method not readable yet: orders still load, badge hidden (runs last: turns the field off for 10 min)", async () => {

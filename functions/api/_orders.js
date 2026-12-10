@@ -65,6 +65,30 @@ export function deliveryOf(row) {
   if (!v) return { key: "none", label: "NO DELIVERY METHOD" };
   return DELIVERY[v] || { key: "other", label: plainText(v).toUpperCase().slice(0, 30) };
 }
+/** "M:6, L:4" (the Forge's Print Short Sizes) -> [{ size: "M", qty: 6 }, ...]; unreadable parts skipped. */
+export function parseShortSizes(text) {
+  const out = [];
+  for (const part of String(text || "").split(",")) {
+    const m = part.trim().match(/^([A-Za-z0-9]{1,6})\s*:\s*(\d{1,4})$/);
+    if (m && Number(m[2]) > 0) out.push({ size: m[1].toUpperCase(), qty: Number(m[2]) });
+  }
+  return out;
+}
+/**
+ * The Forge's "still to receive" for one Order row (12-10), the same rules as its CAApi.stillToReceive /
+ * printingShort: only while Receiving Status is Partial (the STATUS decides, the note is never cleared);
+ * printingShort when Print With What We Have is ticked too. null when not partial or the fields weren't read.
+ */
+export function partialOf(row) {
+  if (!row || !("Receiving_Status__c" in row) || row.Receiving_Status__c !== "Partial") return null;
+  return {
+    note: plainText(row.Partial_Check_in_Missing_Items__c || "").replace(/\s+/g, " ").trim().slice(0, 255),
+    printingShort: row.Print_With_What_We_Have__c === true,
+    missing: parseShortSizes(row.Print_Short_Sizes__c),
+    by: row.Print_With_What_We_Have__c === true ? plainText(row.Print_Short_By__c || "").slice(0, 80) : "",
+    at: row.Print_With_What_We_Have__c === true ? row.Print_Short_At__c || null : null,
+  };
+}
 /* Optional Order fields, each read only while the app's login can see it (11-04: Size Changes joined
  * Delivery Method). Salesforce answers INVALID_FIELD for the whole query when one is missing, so the
  * field it names is left out for 10 minutes and the query runs again; the board never goes down
@@ -73,11 +97,16 @@ export function deliveryOf(row) {
  * every card, order panel and order pop-up (12-07, from main). Optional like the others: without it the
  * app shows the customer only. */
 export const ORDER_NAME_FIELD = "Customer_Order_Name__c";
+/* Partial orders printing with what's on hand (12-10, IT request; the Forge's D46). Read as ONE group: if
+ * the app's login can't see one of them, all six are left out together (one retry, not six). */
+export const PARTIAL_FIELDS = ["Receiving_Status__c", "Partial_Check_in_Missing_Items__c", "Print_With_What_We_Have__c",
+  "Print_Short_Sizes__c", "Print_Short_By__c", "Print_Short_At__c"];
 const OPTIONAL_FIELDS = [
   { field: DELIVERY_FIELD, what: "Delivery Method (badges hidden)" },
   { field: ORDER_NAME_FIELD, what: "Order name (cards and pop-ups show the customer only)" },
   { field: SIZE_CHANGES_FIELD, what: "Size Changes (sizes-changed notes not shown or saved)" },
   { field: ANSWER_FIELD, what: "Size Swap Answer (size changes read as 'print what was sent')" },
+  ...PARTIAL_FIELDS.map((f) => ({ field: f, group: "partial", what: "Partial / printing short (not shown)" })),
 ];
 /* "Left out until" per org + field (11-12): each org has its own fields, so a field missing in
    staging must not hide it on another org. */
@@ -110,7 +139,10 @@ async function selectOrders(env, rest) {
       let rows = null;
       // Salesforce didn't say which field: only blame the optional ones if the query works without them.
       if (!named.length) rows = await runQuery(env, `SELECT ${ORDER_FIELDS.join(", ")} FROM Order WHERE ${rest}`);
-      for (const o of (named.length ? named : on)) {
+      // A named field takes its whole group with it (12-10: the six partial-order fields).
+      const groups = new Set(named.map((o) => o.group).filter(Boolean));
+      const blamed = named.length ? on.filter((o) => named.includes(o) || (o.group && groups.has(o.group))) : on;
+      for (const o of blamed) {
         optionalOff.set(offKey(env, o.field), Date.now() + 10 * 60 * 1000);
         console.warn(`[${orgOf(env)}] ${o.field} not readable by the app's login (run tools/catcher-app-access.apex): ${o.what} for 10 minutes`);
       }
@@ -335,6 +367,7 @@ async function buildOrders(env, orders) {
       printDate: o.Print_Date__c || null,
       printer: (o.Printer__r && o.Printer__r.Name) || "",
       delivery: deliveryOf(o),
+      partial: partialOf(o),   // 12-10: null unless Receiving is Partial (the Forge's "still to receive")
       specs: plainText(o.Specifications_for_Printing__c).slice(0, 300),
       misprintTotal: Number(o.TotalQtyMisprints__c) || 0,
       misprintDetails: o.Misprint_Details__c || "",

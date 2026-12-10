@@ -542,3 +542,19 @@ number in the Misprint Details tally goes down (dropped at 0). Changing Misprint
 shop — for a removal that's the correction (Anthony, 12-10). If the size wasn't in the tally, the notes are
 left as they are. More than is logged, an activated order, or a refused save: nothing is changed and the
 catcher is told why. Adding misprints works exactly as before.
+## Partial orders: "Printing short" / still to receive, as on the Forge (12-10, IT request from Anthony)
+
+When the Forge's garment receiving leaves an order **Partial**, the Catch now shows it the same way:
+- **Cards** (In Production and Past Orders) and **order panels**: an amber **PRINTING SHORT** chip when
+  *Print With What We Have* is ticked, or a dashed **PARTIAL** chip when it isn't.
+- **Order panel**: "**Still to receive:** <Missing Items note> · printing with what we have", **Missing: M 6 · L 4**
+  (from *Print Short Sizes*), who allowed it and when.
+- The Forge's rules: shown only while Receiving Status is **Partial** (the status decides; the note is never
+  cleared), so it disappears by itself at Counted In / Staged.
+- Counts are **not** lowered (Anthony, 12-10): "x of y boxed" stays as ordered; the chip and missing sizes
+  tell the catcher why it's short.
+
+Fields (read only, all optional as ONE group — if the app's login can't see one, all six are left out
+together and retried in 10 minutes): `Receiving_Status__c`, `Partial_Check_in_Missing_Items__c`,
+`Print_With_What_We_Have__c`, `Print_Short_Sizes__c`, `Print_Short_By__c`, `Print_Short_At__c`.
+**Run `tools/catcher-app-access.apex` in each org** (it now grants Read on them); until then nothing shows.

@@ -82,6 +82,13 @@ Map<String, Boolean> fields = new Map<String, Boolean>{
     'Order.Size_Changes__c' => true,         // 11-04: Sizes changed (create the field first; see tools/catcher-size-changes.apex)
     'Order.Shipping_Delivery__c' => false,   // 10-27: Delivery Method badge (read only)
     'Order.Customer_Order_Name__c' => false, // 12-07: order name on cards and pop-ups (read only)
+    // 12-10: partial orders printing with what we have (the Forge's fields), read only
+    'Order.Receiving_Status__c' => false,
+    'Order.Partial_Check_in_Missing_Items__c' => false,
+    'Order.Print_With_What_We_Have__c' => false,
+    'Order.Print_Short_Sizes__c' => false,
+    'Order.Print_Short_By__c' => false,
+    'Order.Print_Short_At__c' => false,
     'OrderItem.Size__c' => false, 'OrderItem.Color__c' => false,
     'Product2.Family' => false,              // 11-02: box names (Hoodies / Crewnecks / Long Sleeves...), read only
     'OrderItem.Misprint_Quantity__c' => true, 'OrderItem.Damaged_Quantity__c' => true,
