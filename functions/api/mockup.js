@@ -13,7 +13,7 @@
  */
 import { json, errorResponse, SF_ID, orgFor, orgOf } from "./_sf.js";
 import { requireUser } from "./_session.js";
-import { loadOneOrder } from "./_orders.js";
+import { loadOneOrder, loadReviewOrder } from "./_orders.js";
 import { mockupUrlsFor, mockupFilesFor, fetchMockup, fetchFileMockup } from "./_mockup.js";
 
 const CACHE_SECONDS = 600;
@@ -51,7 +51,12 @@ export async function onRequestGet({ request, env: siteEnv, waitUntil }) {
     }
 
     const pic = await (async () => {
-      const order = await loadOneOrder(env, orderId);
+      /* An order that has left the board is read the way Past Orders reads it (one of the shop's own
+         printers): Past Orders shows mockups too (12-16; main has had this since packing slips, 11-24). */
+      const order = await loadOneOrder(env, orderId).catch((e) => {
+        if (e && e.code === "order_not_in_production") return loadReviewOrder(env, orderId);
+        throw e;
+      });
       const files = (await mockupFilesFor(env, [order])).get(order.id) || [];
       if (files.length) return files[n] ? fetchFileMockup(env, files[n].cv) : { none: true };
       const raw = n === 0 ? (await mockupUrlsFor(env, [order])).get(order.id) : null;
