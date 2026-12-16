@@ -1583,6 +1583,35 @@ await test("Partial orders: still to receive / printing short, as the Forge show
   ok((js.match(/partialHtml\(o\) \+/g) || []).length === 2 && /Still to receive:/.test(js) && /printing with what we have/.test(js) && /PRINTING SHORT/.test(js), "still-to-receive box with the Forge's words");
 });
 
+await test("Past Orders shows mockups too, loaded as cards scroll into view (12-16)", async () => {
+  reset(); const env = ENV(); const cookie = await signIn(env);
+  const O = "801000000000001AAA", ago = (ms) => new Date(Date.now() - ms).toISOString();
+  db.boxes = [{ Id: "a0X000000000020AAA", Order__c: O, Name: "Tees 1", Packaging_Type__c: "Standard Culture Box", Packaging_Quantity__c: 10,
+    Quantity_Size_Counted__c: "M 10 = 10", CreatedDate: ago(3600000), LastModifiedDate: ago(3600000), CreatedBy: { Name: "Catcher App" } }];
+  db.orders[0]._inProd = false; db.orders[0].Packaging_Count__c = 1;   // finished: Past Orders only
+  behave.files = true;
+  let P = await (await past.onRequestGet({ request: req("GET", "/api/past-orders", null, cookie), env })).json();
+  let po = P.orders.find((o) => o.id === O);
+  ok(po && po.hasMockup === true && po.mockupCount === 2, "past order with 2 attached pictures -> hasMockup, mockupCount 2");
+  ok(!("artworkUrl" in po), "the raw Artwork URL isn't sent to the tablet");
+  // the picture itself comes from /api/mockup, which reads an order that has left the board like Past Orders does
+  let r = await mockup.onRequestGet({ request: req("GET", "/api/mockup?orderId=" + O + "&n=1", null, cookie), env });
+  ok(r.status === 200, "/api/mockup serves a past order's 2nd picture");
+  behave.files = false;
+  db.orders[0].Artwork_URL__c = null;
+  P = await (await past.onRequestGet({ request: req("GET", "/api/past-orders", null, cookie), env })).json();
+  po = P.orders.find((o) => o.id === O);
+  ok(po && po.hasMockup === false && po.mockupCount === 0, "no files, no Artwork URL -> no mockup");
+
+  const js = readFileSync(join(root, "app.js"), "utf8");
+  const pl = js.slice(js.indexOf("function pastListHtml"), js.indexOf("function pastListHtml") + 1500);
+  ok(/o\.hasMockup \? '<img class="thumb-img" alt="" data-mock="/.test(pl), "Past Orders cards show the mockup thumbnail");
+  const pd = js.slice(js.indexOf("function pastDetailHtml"), js.indexOf("function pastDetailHtml") + 3000);
+  ok(/'<div class="d-top">' \+ mockHtml\(o\)/.test(pd), "past order panel shows the big mockup (tap = full size)");
+  ok(/\(state\.past \|\| \[\]\)\.forEach\(function \(o\) \{ keep\[o\.id\] = 1; \}\)/.test(js), "past orders' pictures aren't freed on every board refresh");
+  ok(/thumbWatch\.observe\(img\)/.test(js) && /rootMargin: "300px 0px"/.test(js), "card pictures load as they scroll into view");
+});
+
 await test("Delivery Method not readable yet: orders still load, badge hidden (runs last: turns the field off for 10 min)", async () => {
   reset(); const env = ENV(); const c = await signIn(env, "4821");
   behave.noDeliveryField = true;
