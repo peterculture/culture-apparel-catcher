@@ -558,3 +558,15 @@ Fields (read only, all optional as ONE group — if the app's login can't see on
 together and retried in 10 minutes): `Receiving_Status__c`, `Partial_Check_in_Missing_Items__c`,
 `Print_With_What_We_Have__c`, `Print_Short_Sizes__c`, `Print_Short_By__c`, `Print_Short_At__c`.
 **Run `tools/catcher-app-access.apex` in each org** (it now grants Read on them); until then nothing shows.
+
+## Mockups on Past Orders (12-16)
+
+Past Orders now shows each order's mockup the same way the board does:
+- **Cards**: the mockup thumbnail (the box icon when the order has no mockup in Salesforce).
+- **Order panel**: the big mockup; tap it for the full-size viewer, with the arrows when there's more than one.
+
+`/api/past-orders` works out `hasMockup` / `mockupCount` with the board's helpers (one Files query plus the
+Artwork URL field); the pictures come from `/api/mockup`, which already read orders that left the board
+(packing slips, 11-24). Card pictures load **as they scroll into view** (Past Orders can list 60 orders, each
+mockup is a Salesforce download, and PDFs are drawn on the tablet one at a time), and past orders' pictures
+are kept between board refreshes instead of being freed and downloaded again.

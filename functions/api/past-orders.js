@@ -11,6 +11,7 @@ import { stripItems } from "./_orders.js";
 import { json, errorResponse, runQuery, soqlQuote, orgFor, orgOf, orgLabel } from "./_sf.js";
 import { requireUser } from "./_session.js";
 import { loadReviewOrders, printerNames } from "./_orders.js";
+import { mockupUrlsFor, mockupFilesFor } from "./_mockup.js";
 
 export const PAST_DAYS = 30;
 const MAX_ORDERS = 60;
@@ -32,10 +33,14 @@ export async function onRequestGet({ request, env: siteEnv }) {
     const ids = [...latest.keys()].slice(0, MAX_ORDERS);
     const orders = await loadReviewOrders(env, ids);
     orders.sort((a, b) => String(latest.get(b.id)).localeCompare(String(latest.get(a.id))));
+    // 12-16: mockups on Past Orders too, worked out like the board (one Files query + the Artwork URL field;
+    // the pictures themselves are fetched by /api/mockup, one card at a time as it scrolls into view).
+    const [links, files] = await Promise.all([mockupUrlsFor(env, orders), mockupFilesFor(env, orders)]);
     const out = orders.map((o) => {
       const { misprintDetails, artworkUrl, ...rest } = o;
+      const n = (files.get(o.id) || []).length || (links.has(o.id) ? 1 : 0);
       stripItems(rest);
-      return Object.assign(rest, { lastBoxAt: latest.get(o.id) || null, hasMockup: false });
+      return Object.assign(rest, { lastBoxAt: latest.get(o.id) || null, hasMockup: n > 0, mockupCount: n });
     });
     return json({ orders: out, days: PAST_DAYS, at: new Date().toISOString(), org: orgOf(env), orgLabel: orgLabel(orgOf(env)) });
   } catch (err) {
