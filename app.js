@@ -608,6 +608,7 @@
   function dropOldMocks() {
     var keep = {};
     state.orders.forEach(function (o) { keep[o.id] = 1; });
+    (state.past || []).forEach(function (o) { keep[o.id] = 1; });   // 12-16: Past Orders shows mockups too
     Object.keys(mocks).forEach(function (id) {
       if (!keep[id.split(":")[0]]) { if (mocks[id].url) URL.revokeObjectURL(mocks[id].url); delete mocks[id]; }
     });
@@ -626,15 +627,30 @@
   }
 
   /** Fill every mockup <img data-mock="orderId"> inside root. */
+  /* 12-16: small card pictures load as they scroll into view (Past Orders can list 60 orders; each
+   * mockup is a Salesforce download, and a PDF is drawn on the tablet one at a time). */
+  var thumbWatch = typeof IntersectionObserver === "function" ? new IntersectionObserver(function (seen) {
+    seen.forEach(function (e) {
+      if (!e.isIntersecting) return;
+      thumbWatch.unobserve(e.target);
+      loadMockInto(e.target);
+    });
+  }, { rootMargin: "300px 0px" }) : null;
   function fillMockups(root) {
     Array.prototype.forEach.call(root.querySelectorAll("img[data-mock]"), function (img) {
       var id = img.getAttribute("data-mock");
       if (mocks[id] && mocks[id].url) { showMock(img, mocks[id].url); return; }
-      getMock(id).then(function (url) {
-        // The screen may have been redrawn while waiting, so fill whatever shows this order now.
-        Array.prototype.forEach.call(document.querySelectorAll('img[data-mock="' + id + '"]:not(.ready)'), function (el) {
-          if (el.isConnected) showMock(el, url);
-        });
+      if (thumbWatch && img.classList.contains("thumb-img")) { thumbWatch.observe(img); return; }
+      loadMockInto(img);
+    });
+  }
+  function loadMockInto(img) {
+    var id = img.getAttribute("data-mock");
+    if (mocks[id] && mocks[id].url) { showMock(img, mocks[id].url); return; }
+    getMock(id).then(function (url) {
+      // The screen may have been redrawn while waiting, so fill whatever shows this order now.
+      Array.prototype.forEach.call(document.querySelectorAll('img[data-mock="' + id + '"]:not(.ready)'), function (el) {
+        if (el.isConnected) showMock(el, url);
       });
     });
   }
@@ -710,7 +726,7 @@
       var open = o.boxes.filter(canChangeBox).length;
       var tag = open ? '<span class="tag edit">' + open + (open === 1 ? " BOX" : " BOXES") + " EDITABLE</span>" : '<span class="tag lock">READ-ONLY · PAST 7 DAYS</span>';
       return '<button class="card" data-act="pick" data-id="' + esc(o.id) + '" data-q="' + esc(searchKey(o)) + '" aria-pressed="' + (o.id === state.pastSelId) + '">' +
-        '<span class="thumb">' + ICON.box + "</span>" +
+        '<span class="thumb">' + (o.hasMockup ? '<img class="thumb-img" alt="" data-mock="' + esc(o.id) + ':0"><span class="mock-wait">' + ICON.box + "</span>" : ICON.box) + "</span>" +
         '<span class="card-body"><span class="card-num">' + esc(o.num) + (o.lines.some(function (l) { return l.changed; }) ? '<span class="sz-tag small">SIZES CHANGED</span>' : "") + "</span>" + orderNameHtml(o, "card-name") +
         '<span class="card-cust">' + esc(o.customer) + "</span>" + deliveryBadge(o) + partialBadge(o) +
         '<span class="card-meta">' + o.boxes.length + (o.boxes.length === 1 ? " box" : " boxes") + (o.lastBoxAt ? " · last box " + esc(fmtDate(o.lastBoxAt)) + " " + esc(fmtTime(o.lastBoxAt)) : "") + "</span>" + tag + "</span></button>";
@@ -777,15 +793,20 @@
       (withFx ? '<button type="button" data-ca-fx-toggle="" class="ca-season-fxbtn season-fx" title="Turn the seasonal animation on or off on this tablet"></button>' : "") + "</div>";
   }
 
+  /** The big mockup (tap = full size), or why there's none. Board and Past Orders (12-16). */
+  function mockHtml(o) {
+    return o.hasMockup
+      ? '<button class="mock" data-act="mock" data-id="' + esc(o.id) + '" aria-label="Open the mockup full size"><img class="mock-img" alt="Mockup for ' + esc(o.num) + '" data-mock="' + esc(o.id) + ':0"><span class="mock-wait mock-none">LOADING<br>MOCKUP…</span><span class="badge">' + ICON.expand + '</span><span class="cap">' + ((o.mockupCount || 1) > 1 ? "TAP TO SEE ALL " + o.mockupCount : "TAP TO ENLARGE") + '</span></button>'
+      : '<div class="mock"><span class="mock-none">NO MOCKUP<br>IN SALESFORCE</span></div>';
+  }
+
   function detailHtml() {
     var o = current(), sc = scrNow();
     if (!showsRows(sc)) return '<main class="detail"></main>';   // loading or failed: nothing about the work
     if (!o) return '<main class="detail"><div class="empty">Pick an order on the left.</div></main>';
     if (state.mode === "past") return pastDetailHtml(o);
     var split = boxedSplit(o), boxed = split.ordered;
-    var mock = o.hasMockup
-      ? '<button class="mock" data-act="mock" data-id="' + esc(o.id) + '" aria-label="Open the mockup full size"><img class="mock-img" alt="Mockup for ' + esc(o.num) + '" data-mock="' + esc(o.id) + ':0"><span class="mock-wait mock-none">LOADING<br>MOCKUP…</span><span class="badge">' + ICON.expand + '</span><span class="cap">' + ((o.mockupCount || 1) > 1 ? "TAP TO SEE ALL " + o.mockupCount : "TAP TO ENLARGE") + '</span></button>'
-      : '<div class="mock"><span class="mock-none">NO MOCKUP<br>IN SALESFORCE</span></div>';
+    var mock = mockHtml(o);
     var canSz = o.sizeChangesText != null;   // the Size Changes field is set up and readable
     var lines = o.lines.map(function (l, li) {
       var szHead = l.changed ? '<span class="sz-tag">' + (l.changed.waiting ? "WRONG SIZES · WAITING ON ACCOUNT MANAGER" : "SIZES CHANGED") + "</span>"
@@ -989,7 +1010,7 @@
       '<div class="review-banner"><b>REVIEWING PAST ORDER ' + esc(o.num) + "</b>" +
       (open ? open + (open === 1 ? " box" : " boxes") + " can still be edited or deleted. Each box can be changed for 7 days after it was saved."
             : "Every box on this order is past its 7-day review period, so it's read-only.") + "</div>" +
-      '<div class="d-top"><div class="d-id"><h2 class="d-num">' + esc(o.num) + "</h2>" + orderNameHtml(o, "d-name") +
+      '<div class="d-top">' + mockHtml(o) + '<div class="d-id"><h2 class="d-num">' + esc(o.num) + "</h2>" + orderNameHtml(o, "d-name") +
       '<div class="d-cust">' + esc(o.customer) + "</div>" + deliveryBadge(o, "dm-big") + partialBadge(o, "dm-big") +
       '<div class="d-meta">Print date ' + esc(fmtDate(o.printDate)) + " · " + esc(where) + (o.finished ? " · Packaging Count " + o.finishedCount : "") + "</div></div></div>" + partialHtml(o) +
       '<div class="stats"><div class="stat"><div class="l">BOXES</div><div class="v">' + o.boxes.length + "</div></div>" +
