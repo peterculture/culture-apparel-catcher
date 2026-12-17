@@ -8,6 +8,14 @@
  *   that size in the Misprint Details tally (dropped at 0). Never below what's logged -- refused instead.
  *   Changing Misprint Details notifies the print shop; for a removal that's the correction (Anthony 12-10).
  *
+ * POST /api/misprints  { orderId, set: true, counts: [{ size, qty }], requestId }
+ *   12-17 (Anthony): EDIT COUNTS -- change the size numbers in Misprint Details after they're saved
+ *   ("S - 1, 2XL - 7" -> "2XL - 5"). Each size's change goes on the order total and that size's order
+ *   line(s) too, so the reprint counts stay in step: lowering takes from Misprint Quantity first, then
+ *   Damaged, across the size's garments (never below 0); raising adds to Misprint Quantity on the first
+ *   garment with that size. Only sizes already in the notes. One all-or-nothing request; the notes
+ *   change, so the print shop is notified (the correction). Board orders only.
+ *
  * 12-09 (IT request, Isaac): several sizes -- across the order's garments -- in ONE save. They share the
  * reason and note, and all go in the same all-or-nothing request below (so the print shop is notified once).
  *
@@ -144,6 +152,90 @@ export function findLine(order, lineIdx, garment) {
 
 const HTTP_DATE = (iso) => new Date(iso).toUTCString();
 
+/** 12-17: EDIT COUNTS -- new numbers for sizes already in the notes. See the note at the top. */
+async function setCounts(env, body) {
+  const orderId = String(body.orderId || "");
+  const requestId = String(body.requestId || "");
+  if (!SF_ID.test(orderId)) return json({ error: "bad_order_id", message: "That order is not valid. Refresh the list." }, 400);
+  if (!REQ_ID.test(requestId)) return json({ error: "bad_request", message: "Refresh the page and try again." }, 400);
+  const raw = Array.isArray(body.counts) ? body.counts : [];
+  if (!raw.length || raw.length > MAX_ITEMS) return json({ error: "bad_request", message: "Nothing to change." }, 400);
+  const want = new Map();
+  for (const c of raw) {
+    const size = clean(c && c.size, 10), qty = Number(c && c.qty);
+    if (!size || !Number.isInteger(qty) || qty < 0 || qty > 999) return json({ error: "bad_qty", message: "Each count must be 0 to 999." }, 400);
+    want.set(size, qty);
+  }
+  return await withRequestId(env, requestId, 200, async () => {
+    const v = apiVersion(env);
+    for (let attempt = 0; attempt < 3; attempt++) {
+      const order = await loadOneOrder(env, orderId);
+      const known = order.lines.flatMap((l) => [...l.sizes.map((x) => x.size), ...(l.extras || []).map((x) => x.size)]);
+      const { tally } = parseTally(order.misprintDetails, known);
+      const changes = [];
+      for (const [size, qty] of want) {
+        if (!tally.has(size)) return json({ error: "bad_size", message: `${size} isn't in this order's misprint notes any more. Refresh and try again. Nothing was saved.` }, 409);
+        if (qty !== tally.get(size)) changes.push({ size, from: tally.get(size), to: qty, d: qty - tally.get(size) });
+      }
+      if (!changes.length) return json({ error: "no_change", message: "Nothing changed." }, 400);
+      const sum = changes.reduce((a, c) => a + c.d, 0);
+      const newTotal = Math.max(0, order.misprintTotal + sum);
+      if (newTotal > TOTAL_MAX) return json({ error: "too_many", message: "This order already has a very high misprint count. Tell a manager." }, 422);
+      // The size's order lines: down = Misprint first, then Damaged, across its garments; up = Misprint on the first.
+      const body2 = new Map();   // item id -> { item, mis, dmg }
+      const cur = (item) => body2.get(item.id) || { item, mis: item.mis, dmg: item.dmg };
+      const lineOps = [];
+      for (const c of changes) {
+        const cells = order.lines.map((l) => l.sizes.find((x) => x.size === c.size)).filter(Boolean);
+        const items = cells.flatMap((cell) => cell.items);
+        if (!items.length) continue;   // an extra size: notes only
+        if (c.d > 0) { const e = cur(items[0]); e.mis += c.d; body2.set(e.item.id, e); lineOps.push({ size: c.size, misprinted: c.d }); continue; }
+        let left = -c.d;
+        for (const f of ["mis", "dmg"]) for (const item of items) {
+          if (!left) break;
+          const e = cur(item); const take = Math.min(left, e[f]);
+          if (take > 0) { e[f] -= take; left -= take; body2.set(item.id, e); }
+        }
+        lineOps.push({ size: c.size, removedFromLines: -c.d - left });   // left > 0: the lines had less than the notes
+      }
+      const details = buildDetailsMany(order.misprintDetails, changes.map((c) => ({ size: c.size, qty: c.d })), known, await detailsMax(env));
+      const subs = [{
+        method: "PATCH", url: `/services/data/${v}/sobjects/Order/${order.id}`, referenceId: "order",
+        httpHeaders: { "If-Unmodified-Since": HTTP_DATE(order.lastModified) },
+        body: details === null ? { TotalQtyMisprints__c: newTotal } : { TotalQtyMisprints__c: newTotal, Misprint_Details__c: details },
+      }];
+      let n = 0;
+      for (const { item, mis, dmg } of body2.values()) {
+        const b = {};
+        if (mis !== item.mis) b.Misprint_Quantity__c = mis;
+        if (dmg !== item.dmg) b.Damaged_Quantity__c = dmg;
+        if (!Object.keys(b).length) continue;
+        const sub = { method: "PATCH", url: `/services/data/${v}/sobjects/OrderItem/${item.id}`, referenceId: "line" + n++, body: b };
+        if (item.lm) sub.httpHeaders = { "If-Unmodified-Since": HTTP_DATE(item.lm) };
+        subs.push(sub);
+      }
+      const resp = await sfFetch(env, `/services/data/${v}/composite`, {
+        method: "POST", headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ allOrNone: true, compositeRequest: subs }),
+      });
+      const data = await resp.json().catch(() => null);
+      const parts = data && Array.isArray(data.compositeResponse) ? data.compositeResponse : null;
+      if (resp.status === 200 && parts && parts.length === subs.length && parts.every((p) => p.httpStatusCode >= 200 && p.httpStatusCode < 300)) {
+        const result = { ok: true, counts: true, orderId: order.id, changes, misprintTotal: newTotal, misprintNotes: details === null ? existingNotes(order.misprintDetails) : details, notesFull: details === null };
+        await rememberResult(env, requestId, result);
+        return json(result, 200);
+      }
+      if (parts && parts.some((p) => p.httpStatusCode === 412)) continue;   // changed a moment ago: read again
+      const firstErr = parts && parts.map((p) => Array.isArray(p.body) ? p.body[0] : null)
+        .find((e) => e && e.message && !/PROCESSING_HALTED|ALL_OR_NONE_OPERATION_ROLLED_BACK/.test(e.errorCode || ""));
+      const why = (firstErr && String(firstErr.message).replace(/\s+/g, " ").trim().slice(0, 300)) || sfMessage(data) || "";
+      console.error("misprint counts save failed", resp.status, firstErr && firstErr.errorCode, why);
+      throw new SfError("save_failed", resp.status >= 500 ? 502 : 422, "Salesforce did not save the new counts" + (why ? `: "${why}"` : ".") + " Nothing was saved.");
+    }
+    throw new SfError("busy", 409, "This order kept changing while saving, so nothing was saved. Try again.");
+  });
+}
+
 export async function onRequestPost({ request, env: siteEnv }) {
   // Which Salesforce org this request uses, fixed for the whole request (11-12, see _sf.js).
   const org = await orgFor(request, siteEnv);
@@ -156,6 +248,7 @@ export async function onRequestPost({ request, env: siteEnv }) {
     if (!body || typeof body !== "object") return json({ error: "bad_request", message: "Nothing was sent." }, 400);
 
     const orderId = String(body.orderId || "");
+    if (body.set === true) return await setCounts(env, body);
     const remove = body.remove === true;
     const kind = String(body.kind || "");
     const reason = String(body.reason || "");

@@ -315,6 +315,7 @@
     var o = current(); if (!o) return false;
     if (state.sheet === "box" && state.box) return boxTotal(o, state.box) > 0;
     if (state.sheet === "mis" && state.mis) return misTotal(state.mis) > 0 || !!(state.mis.note || "").trim();
+    if (state.sheet === "cnt" && state.cnt) return cntChanges(current(), state.cnt).length > 0;
     if (state.sheet === "dup" && state.dup) return true;
     return false;
   }
@@ -834,7 +835,9 @@
         }).join("") + "</div>" + szNote + "</div>";
     }).join("");
     var log = boxRowsHtml(o, true);
-    var misLog = o.misprintNotes ? '<div class="sec-label" style="margin-top:.6rem">MISPRINT NOTES IN SALESFORCE</div><div class="notes">' + esc(o.misprintNotes.split(" | ").join("\n")) + "</div>" : "";
+    var misLog = o.misprintNotes ? '<div class="sec-label" style="margin-top:.6rem">MISPRINT NOTES IN SALESFORCE</div><div class="notes">' + esc(o.misprintNotes.split(" | ").join("\n")) + "</div>" +
+      // 12-17: change the saved size counts (the order total and the size's lines follow)
+      ((o.misprintTally || []).length ? '<button class="log-btn cnt-edit" data-act="open-cnt">EDIT COUNTS</button>' : "") : "";
     var banner = o.inProduction ? "" : '<div class="moved-banner">' + ICON.warn +
       "<div><b>MOVED TO " + esc(String(o.status || "Post-Production").toUpperCase()) + "</b>The print crew moved this order on. Finish logging its boxes, then tap FINISH CATCHING. It stays on your board until you do.</div></div>";
     return '<main class="detail">' +
@@ -1370,6 +1373,34 @@
       (state.saving ? '<span class="spin"></span>CREATING ' + n + (n === 1 ? " BOX" : " BOXES") + " IN SALESFORCE…" : "CONFIRM · CREATE " + (n || "") + (n === 1 ? " BOX" : " BOXES")) + "</button></div></div></div>";
   }
 
+  /* 12-17: EDIT COUNTS -- the size numbers in the misprint notes, changed after they're saved. */
+  function cntChanges(o, c) {
+    if (!o || !c) return [];
+    return (o.misprintTally || []).filter(function (t) { return c.counts[t.size] !== t.qty; })
+      .map(function (t) { return { size: t.size, from: t.qty, to: c.counts[t.size] }; });
+  }
+  function cntSheetHtml(o) {
+    var c = state.cnt, busy = !!state.saving, ch = cntChanges(o, c);
+    var rows = (o.misprintTally || []).map(function (t) {
+      var q = c.counts[t.size], changed = q !== t.qty;
+      return '<div class="mis-cell' + (changed ? " on" : "") + '"><div class="mis-size">' + esc(t.size) +
+        '<span class="mis-logged">' + (changed ? "was " + t.qty : "saved") + "</span></div>" +
+        '<div class="mis-step"><button data-act="cnt-step" data-k="' + esc(t.size) + '" data-d="-1" aria-label="One fewer ' + esc(t.size) + '"' + (q > 0 && !busy ? "" : " disabled") + ">−</button>" +
+        '<div class="v" aria-live="polite">' + q + "</div>" +
+        '<button data-act="cnt-step" data-k="' + esc(t.size) + '" data-d="1" aria-label="One more ' + esc(t.size) + '"' + (q < 999 && !busy ? "" : " disabled") + ">+</button></div></div>";
+    }).join("");
+    var d = ch.reduce(function (a, x) { return a + x.to - x.from; }, 0), tot = o.misprintTotal || 0;
+    var summary = ch.length ? '<div class="mis-total">CHANGES: ' + esc(ch.map(function (x) { return x.size + " " + x.from + " → " + x.to; }).join(" · ")) +
+      " <b>· total " + tot + " → " + Math.max(0, tot + d) + "</b></div>" : "";
+    return '<div class="scrim mis"><div class="sheet" role="dialog" aria-label="Edit misprint counts">' +
+      '<div class="sheet-head"><div class="sheet-title"><h2 class="warn">EDIT MISPRINT COUNTS · ' + esc(o.num) + "</h2>" + sheetOrder(o) +
+      "<p>Change the saved number for a size. The order total and that size's order lines change by the same amount, so the reprint count stays right. 0 takes the size off.</p></div>" +
+      '<button class="x" data-act="close" aria-label="Close">' + ICON.x + "</button></div>" +
+      '<div><div class="sec-label">MISPRINT NOTES IN SALESFORCE</div><div class="mis-sizes">' + rows + "</div></div>" + summary +
+      '<div class="save-row mis-save-one"><button class="save warn' + (busy ? " busy" : "") + '" data-act="save-cnt"' + (ch.length && !busy ? "" : " disabled") + ">" +
+      (busy ? '<span class="spin"></span>SAVING TO SALESFORCE…' : ch.length ? "SAVE CHANGES" : "CHANGE A COUNT TO SAVE") + "</button></div></div></div>";
+  }
+
   function misSheetHtml(o) {
     var m = state.mis, line = o.lines[m.line] || { sizes: [] }, busy = !!state.saving, rm = m.mode === "remove";
     // 12-10: Add / Remove. Remove only shows once something is logged on the order.
@@ -1481,7 +1512,7 @@
     if (!state.user || !state.sheet || !o) { $overlay.innerHTML = ""; $overlay.removeAttribute("data-shown"); return; }
     if (state.sheet === "mock") { $overlay.innerHTML = viewerHtml(o); $overlay.removeAttribute("data-shown"); fillMockups($overlay); setupViewer(); return; }
     var html = state.sheet === "box" ? boxSheetHtml(o) : state.sheet === "mis" ? misSheetHtml(o) : state.sheet === "fin" ? finSheetHtml(o)
-      : state.sheet === "dup" ? dupSheetHtml(o) : state.sheet === "del" ? delSheetHtml(o) : state.sheet === "delmany" && state.delMany ? delManySheetHtml(o) : state.sheet === "sz" && state.sz ? szSheetHtml(o) : "";
+      : state.sheet === "dup" ? dupSheetHtml(o) : state.sheet === "del" ? delSheetHtml(o) : state.sheet === "delmany" && state.delMany ? delManySheetHtml(o) : state.sheet === "sz" && state.sz ? szSheetHtml(o) : state.sheet === "cnt" && state.cnt ? cntSheetHtml(o) : "";
     // Which form for which order/box: a different one is drawn fresh; the same one is updated in place.
     var key = state.sheet + ":" + o.id + ":" + (state.box && state.box.requestId || "") + (state.dup ? ":" + state.dup.requestId : "") + (state.del ? ":" + state.del.requestId : "") + (state.delMany ? ":" + state.delMany.requestId : "") + (state.sheet === "sz" && state.sz ? ":" + state.sz.requestId : "");
     var old = $overlay.firstElementChild;
@@ -1763,6 +1794,13 @@
           else if (r.data.cleared) showToast({ kind: "ok", title: "SIZES PUT BACK", body: zname + " on " + o.num + " is counted against the ordered sizes again. Removed from Size Changes in Salesforce." });
           else showToast({ kind: "ok", title: "SIZE CHANGE SAVED", body: zname + ": " + (r.data.pairs || []).map(function (p) { return p.size + " " + p.ordered + "→" + p.received; }).join(", ") + ". Saved to Size Changes on " + o.num + " in Salesforce." });
           state.sz = null;
+        } else if (kind === "cnt" && o && r.data.counts) {
+          // 12-17: the notes, the total and the size lines changed together; refresh the order's copy now.
+          o.misprintTotal = r.data.misprintTotal; o.misprintNotes = r.data.misprintNotes;
+          var byS = {}; (r.data.changes || []).forEach(function (c) { byS[c.size] = c.to; });
+          o.misprintTally = (o.misprintTally || []).map(function (t) { return { size: t.size, qty: t.size in byS ? byS[t.size] : t.qty }; }).filter(function (t) { return t.qty > 0; });
+          showToast({ kind: r.data.notesFull ? "unsure" : "ok", title: "MISPRINT COUNTS SAVED",
+            body: (r.data.changes || []).map(function (c) { return c.size + " " + c.from + " → " + c.to; }).join(" · ") + " on " + o.num + " (now " + r.data.misprintTotal + " in total). The order lines were updated too, and the print shop has been notified of the correction." });
         } else if (kind === "mis" && o && r.data.misprint) {
           o.misprintTotal = r.data.misprintTotal;
           var mItems = r.data.items || [r.data.misprint], mReason = r.data.reason || r.data.misprint.reason;
@@ -2093,6 +2131,21 @@
       if (!state.boxTypes.length) api("GET", "/api/box-types").then(function (r) { if (r.ok) { state.boxTypes = r.data.types || []; renderOverlay(); } });
       state.box = newBox(current());
       state.sheet = "box"; state.toast = null; renderToast(); renderOverlay();
+    },
+    "open-cnt": function () {
+      var o = current(); if (!o || !(o.misprintTally || []).length) return;
+      var c = {}; o.misprintTally.forEach(function (t) { c[t.size] = t.qty; });
+      state.cnt = { counts: c, requestId: newRequestId() };
+      state.sheet = "cnt"; state.toast = null; renderToast(); renderOverlay();
+    },
+    "cnt-step": function (el) {
+      if (state.saving || !state.cnt) return;
+      var k = el.getAttribute("data-k"), d = Number(el.getAttribute("data-d"));
+      state.cnt.counts[k] = Math.max(0, Math.min(999, (state.cnt.counts[k] || 0) + d)); renderOverlay();
+    },
+    "save-cnt": function () {
+      var o = current(), ch = cntChanges(o, state.cnt); if (!o || !ch.length) return;
+      send("cnt", { orderId: o.id, set: true, counts: ch.map(function (c) { return { size: c.size, qty: c.to }; }), requestId: state.cnt.requestId });
     },
     "open-mis": function () {
       state.mis = newMis(0, null, []);
