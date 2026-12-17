@@ -611,6 +611,53 @@ await test("Report Misprint sheet: Add / Remove switch (12-10)", async () => {
   ok(/state\.mis\.mode = mode; state\.mis\.counts = \{\};/.test(js), "switching Add/Remove clears the counts");
 });
 
+await test("Misprint notes: EDIT COUNTS changes the saved size numbers; total and lines follow (12-17)", async () => {
+  reset(); const env = ENV(); const cookie = await signIn(env);
+  const O = "801000000000001AAA", G = "Navy Gildan 5000 Tee";
+  const line = (size) => db.items.find((i) => i.OrderId === O && i.Size__c === size);
+  const send = (b, id) => mis.onRequestPost({ request: req("POST", "/api/misprints", Object.assign({ orderId: O, requestId: id }, b), cookie), env });
+  // set up like the screenshot-ish: S 1 misprinted, L 5 misprinted + 2 damaged -> notes "S - 1, L - 7", total 8
+  await send({ items: [{ line: 0, size: "S", qty: 1, garment: G }, { line: 0, size: "L", qty: 5, garment: G }], reason: "Stained" }, "req-cnt00001");
+  await send({ items: [{ line: 0, size: "L", qty: 2, garment: G }], reason: "Hole / damaged" }, "req-cnt00002");
+  ok(/S - 1, L - 7$/.test(db.orders[0].Misprint_Details__c) && db.orders[0].TotalQtyMisprints__c === 8, "set up: " + db.orders[0].Misprint_Details__c);
+  // the board sends the notes' counts per size
+  const list = (await (await orders.onRequestGet({ request: req("GET", "/api/orders", null, cookie), env })).json()).orders;
+  const o = list.find((x) => x.id === O);
+  ok(JSON.stringify(o.misprintTally) === '[{"size":"S","qty":1},{"size":"L","qty":7}]', "board order carries misprintTally: " + JSON.stringify(o.misprintTally));
+  // L 7 -> 4 (misprinted first: 5 -> 2), S 1 -> 0 (dropped)
+  const n0 = posts("/composite").length;
+  let r = await send({ set: true, counts: [{ size: "L", qty: 4 }, { size: "S", qty: 0 }] }, "req-cnt00003");
+  let d = await r.json();
+  ok(r.status === 200 && d.counts === true && d.misprintTotal === 4, "saved; total 8 -> 4");
+  ok(line("L").Misprint_Quantity__c === 2 && line("L").Damaged_Quantity__c === 2, "L line: misprinted 5 -> 2 first, damaged stays 2");
+  ok(line("S").Misprint_Quantity__c === 0, "S line 1 -> 0");
+  ok(/L - 4$/.test(db.orders[0].Misprint_Details__c) && !/S - /.test(db.orders[0].Misprint_Details__c), "notes: S dropped, L - 4: " + db.orders[0].Misprint_Details__c);
+  ok(posts("/composite").length === n0 + 1 && JSON.parse(posts("/composite").pop().body).allOrNone === true, "one all-or-nothing request");
+  // lower past the misprinted count -> damaged next
+  r = await send({ set: true, counts: [{ size: "L", qty: 1 }] }, "req-cnt00004");
+  ok(r.status === 200 && line("L").Misprint_Quantity__c === 0 && line("L").Damaged_Quantity__c === 1 && db.orders[0].TotalQtyMisprints__c === 1, "L 4 -> 1: misprinted 2 -> 0, then damaged 2 -> 1; total 1");
+  // raise -> misprinted on that size's line
+  r = await send({ set: true, counts: [{ size: "L", qty: 3 }] }, "req-cnt00005");
+  ok(r.status === 200 && line("L").Misprint_Quantity__c === 2 && db.orders[0].TotalQtyMisprints__c === 3 && /L - 3$/.test(db.orders[0].Misprint_Details__c), "L 1 -> 3: +2 misprinted, total 3");
+  // refusals: size not in the notes, nothing changed, bad numbers
+  r = await send({ set: true, counts: [{ size: "XL", qty: 2 }] }, "req-cnt00006");
+  ok(r.status === 409 && /isn't in this order's misprint notes/.test((await r.json()).message), "a size that isn't in the notes: refused");
+  r = await send({ set: true, counts: [{ size: "L", qty: 3 }] }, "req-cnt00007");
+  ok(r.status === 400, "nothing changed: refused");
+  r = await send({ set: true, counts: [{ size: "L", qty: -1 }] }, "req-cnt00008");
+  ok(r.status === 400, "negative refused");
+  // activated order: nothing saved, told why
+  const before = db.orders[0].TotalQtyMisprints__c; behave.itemLocked = true;
+  r = await send({ set: true, counts: [{ size: "L", qty: 2 }] }, "req-cnt00009");
+  d = await r.json();
+  ok(r.status === 422 && /did not save the new counts/.test(d.message) && /Nothing was saved/.test(d.message) && db.orders[0].TotalQtyMisprints__c === before, "activated order: nothing saved");
+  behave.itemLocked = false;
+
+  const js = readFileSync(join(root, "app.js"), "utf8");
+  ok(/data-act="open-cnt">EDIT COUNTS<\/button>/.test(js) && /\(o\.misprintTally \|\| \[\]\)\.length \?/.test(js), "EDIT COUNTS under the misprint notes when they have size counts");
+  ok(/send\("cnt", \{ orderId: o\.id, set: true, counts:/.test(js), "sends only the changed sizes");
+});
+
 await test("Misprint: validation rule message reaches the catcher", async () => {
   reset(); const env = ENV(); const cookie = await signIn(env);
   behave.validation = true;
@@ -1534,7 +1581,7 @@ await test("Order name on every card, order panel and order pop-up (12-07)", asy
   ok((js.match(/orderNameHtml\(o, "card-name"\)/g) || []).length === 2, "board and Past Orders cards show the order name");
   ok((js.match(/orderNameHtml\(o, "d-name"\)/g) || []).length === 2, "order panel and past order panel show it");
   const heads = js.split("\n").filter((l) => /sheet-title"><h2/.test(l) && !/help-title/.test(l));
-  ok(heads.length === 8, "8 order pop-ups (sizes changed, delete boxes, fulfillment, finish, log/edit box, delete box, duplicate, misprint): " + heads.length);
+  ok(heads.length === 9, "9 order pop-ups (sizes changed, delete boxes, fulfillment, finish, log/edit box, delete box, duplicate, misprint, edit misprint counts): " + heads.length);
   ok(heads.every((l) => /sheetOrder\(o\)/.test(l)), "every order pop-up title shows the order name");
   ok(/MOCKUP<\/b><span>" \+ esc\(\[o\.orderName, o\.customer\]/.test(js), "mockup viewer shows it");
   ok(/\(o\.orderName \|\| ""\)\)\.toLowerCase\(\)/.test(js), "search finds orders by name");

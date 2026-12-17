@@ -543,3 +543,13 @@ Artwork URL field); the pictures come from `/api/mockup`, which already read ord
 (packing slips, 11-24). Card pictures load **as they scroll into view** (Past Orders can list 60 orders, each
 mockup is a Salesforce download, and PDFs are drawn on the tablet one at a time), and past orders' pictures
 are kept between board refreshes instead of being freed and downloaded again.
+
+## Edit misprint counts (12-17)
+
+Saved misprint numbers can now be changed. Under **MISPRINT NOTES IN SALESFORCE** on an order there is an **EDIT COUNTS** button (it shows when the notes have size counts, like `S - 1, 2XL - 7`). It opens a sheet with one − / + box per size. Change the numbers and press **SAVE CHANGES**. Setting a size to 0 takes it off the notes.
+
+- Only sizes already in the notes can be changed. To add a new size, use REPORT MISPRINT.
+- One all-or-nothing save (`POST /api/misprints` with `set: true, counts: [{size, qty}]`) changes three things together: the notes (`Misprint_Details__c`), the order total (`TotalQtyMisprints__c`), and that size's order lines. A lower number comes off Misprinted first and then Damaged. A higher number goes on Misprinted on the first line with that size.
+- The notes change, so the print shop is notified the same way as for a removal.
+- Reprints that are already built are not adjusted, as with removals.
+- If Salesforce refuses any part (for example, an activated order), nothing is saved and the catcher sees why.
