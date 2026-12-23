@@ -613,6 +613,12 @@ await test("Report Misprint sheet: Add / Remove switch (12-10)", async () => {
   ok(/state\.mis\.mode = mode; state\.mis\.counts = \{\};/.test(js), "switching Add/Remove clears the counts");
 });
 
+await test("Size boxes on the order no longer show 'N BAD' under the count (12-23)", async () => {
+  const js = readFileSync(join(root, "app.js"), "utf8");
+  ok(!/ BAD<\/div>/.test(js) && !/class="mp"/.test(js), "no BAD tag under the sizes");
+  ok(/MISPRINT NOTES IN SALESFORCE/.test(js), "the misprint notes box is still there");
+});
+
 await test("Misprint notes: EDIT COUNTS changes the saved size numbers; total and lines follow (12-17)", async () => {
   reset(); const env = ENV(); const cookie = await signIn(env);
   const O = "801000000000001AAA", G = "Navy Gildan 5000 Tee";

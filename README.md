@@ -580,3 +580,7 @@ Saved misprint numbers can now be changed. Under **MISPRINT NOTES IN SALESFORCE*
 - The notes change, so the print shop is notified the same way as for a removal.
 - Reprints that are already built are not adjusted, as with removals.
 - If Salesforce refuses any part (for example, an activated order), nothing is saved and the catcher sees why.
+
+## No "BAD" under the sizes (12-23)
+
+The size boxes on an order no longer show "8 BAD", "10 BAD" and so on under the count. Misprint counts are still in the **MISPRINT NOTES IN SALESFORCE** box (with EDIT COUNTS) and in the MISPRINTS total at the top.

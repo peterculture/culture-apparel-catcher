@@ -824,12 +824,9 @@
         (canSz ? '<button class="log-btn" data-act="sz-open" data-i="' + li + '">EDIT</button>' : "") + "</div>" : "";
       return '<div><div class="line-head"><span class="line-name">' + esc(l.product) + (l.color ? " · " + esc(l.color) : "") + "</span>" + szHead + '<span class="tot">' + l.total + "</span></div>" +
         '<div class="sizes">' + l.sizes.map(function (s) {
-          // Misprinted / damaged so far on this size (stored on the order line; the Production Error screen starts from it).
-          var bad = (s.misprinted || 0) + (s.damaged || 0);
           var chg = s.ordered != null && s.ordered !== s.qty;
           return '<div class="size' + (chg ? " chg" : "") + '"><div class="s">' + esc(s.size) + '</div><div class="q">' + s.qty + "</div>" +
-            (chg ? '<div class="was"><s>' + s.ordered + "</s> ordered</div>" : "") +
-            (bad ? '<div class="mp" title="' + (s.misprinted || 0) + " misprinted, " + (s.damaged || 0) + ' damaged">' + bad + " BAD</div>" : "") + "</div>";
+            (chg ? '<div class="was"><s>' + s.ordered + "</s> ordered</div>" : "") + "</div>";   // 12-23: no "N BAD" here; the misprint notes below have the counts
         }).join("") + (l.extras || []).map(function (e) {
           return '<div class="size extra" title="Extra: not on the order"><div class="s">' + esc(e.size) + ' · EXTRA</div><div class="q">+' + e.boxed + "</div></div>";
         }).join("") + "</div>" + szNote + "</div>";
